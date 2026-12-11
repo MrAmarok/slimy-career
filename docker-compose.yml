@@ -55,6 +55,9 @@ services:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    # plafond mémoire : un abus ne peut pas affamer la machine (Java prend 75 % de ce plafond, voir Dockerfile)
+    mem_limit: 1536m
+    pids_limit: 512
 
   # Recherche d'offres (LinkedIn, HelloWork, Indeed) : visite des sites tiers et dépend de bibliothèques externes,
   # donc isolée. Aucune variable d'environnement, aucun secret, pas d'accès à la base, système de fichiers en lecture seule.

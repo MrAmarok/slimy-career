@@ -1,6 +1,7 @@
 package app.candidatures.auth;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
@@ -82,15 +83,16 @@ public class AuthController {
         if (username.length() > 100 || password.length() > MAX_PASSWORD) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect.");
         }
-        String client = clientIp.of(request) + "|" + username.toLowerCase();
-        if (throttle.blocked(client)) {
+        String account = username.toLowerCase(Locale.ROOT);
+        String client = clientIp.of(request) + "|" + account;
+        if (throttle.blocked(client, account)) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Trop de tentatives : réessaie dans quelques minutes.");
         }
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, password));
         } catch (AuthenticationException e) {
-            throttle.failed(client);
+            throttle.failed(client, account);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect.");
         }
         AppUser user = (AppUser) authentication.getPrincipal();
@@ -99,11 +101,10 @@ public class AuthController {
                 throw new ApiException(TOTP_REQUIRED, "Saisis le code à 6 chiffres de ton application d'authentification.");
             }
             if (!acceptCode(user.id(), code)) {
-                throttle.failed(client);
                 throw new ApiException(TOTP_REQUIRED, "Code incorrect ou expiré.");
             }
         }
-        throttle.succeeded(client);
+        throttle.succeeded(client, account, user.id());
         open(authentication, request, response);
         return view(user);
     }
@@ -126,13 +127,22 @@ public class AuthController {
         return fresh;
     }
 
+    /** Vérifie un code à 6 chiffres ; les codes faux sont comptés par compte (voir LoginThrottle). */
     private boolean acceptCode(long userId, String code) {
+        if (throttle.codeBlocked(userId)) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Trop de codes incorrects : réessaie plus tard.");
+        }
         UserRepository.Totp totp = users.totp(userId).orElse(null);
         if (totp == null) {
             return false;
         }
         long step = Totp.verify(secrets.decrypt(totp.encryptedSecret()), code, totp.lastStep());
-        return step >= 0 && users.useTotpStep(userId, step);
+        if (step >= 0 && users.useTotpStep(userId, step)) {
+            throttle.codeAccepted(userId);
+            return true;
+        }
+        throttle.codeFailed(userId);
+        return false;
     }
 
     private AppUser checkedPasswordOf(AppUser user, Object password) {

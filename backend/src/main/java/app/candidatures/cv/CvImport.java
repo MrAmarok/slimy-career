@@ -36,6 +36,8 @@ import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.text.PDFTextStripper;
 
+import app.candidatures.cv.pdf.SafeImages;
+
 /**
  * Import d'un CV existant (PDF texte) : extrait le texte et le range dans les sections de l'éditeur.
  *
@@ -816,27 +818,38 @@ public final class CvImport {
 
     // ---------- photo ----------
 
+    /** Côté (en pixels) au-delà duquel la photo est réduite dès le décodage : elle finit de toute façon en 500 × 500. */
+    private static final int PHOTO_DECODE_SIDE = 1000;
+    private static final int MAX_PDF_IMAGES = 200;
+
     /** Plus grande image (à peu près carrée ou portrait) de la première page, recadrée en carré, en JPEG. */
     private static String photo(PDDocument document) {
         try {
             if (document.getNumberOfPages() == 0) {
                 return null;
             }
-            List<BufferedImage> images = new ArrayList<>();
+            // les images sont choisies d'après les dimensions annoncées dans le PDF, sans être décodées :
+            // seule la photo retenue l'est, et réduite au décodage (une image géante ne remplit pas la mémoire)
+            List<PDImageXObject> images = new ArrayList<>();
             collectImages(document.getPage(0).getResources(), images, 0);
-            BufferedImage best = null;
-            for (BufferedImage im : images) {
+            PDImageXObject chosen = null;
+            for (PDImageXObject im : images) {
                 int w = im.getWidth();
                 int h = im.getHeight();
                 double ratio = (double) w / h;
-                if (w < 60 || h < 60 || ratio < 0.5 || ratio > 1.6) {
+                if (w < 60 || h < 60 || ratio < 0.5 || ratio > 1.6 || !SafeImages.fits(w, h)) {
                     continue;
                 }
-                if (best == null || (long) w * h > (long) best.getWidth() * best.getHeight()) {
-                    best = im;
+                if (chosen == null || (long) w * h > (long) chosen.getWidth() * chosen.getHeight()) {
+                    chosen = im;
                 }
             }
-            if (best == null) {
+            if (chosen == null) {
+                return null;
+            }
+            int subsampling = Math.max(1, Math.max(chosen.getWidth(), chosen.getHeight()) / PHOTO_DECODE_SIDE);
+            BufferedImage best = chosen.getImage(null, subsampling);
+            if (best == null || best.getWidth() < 1 || best.getHeight() < 1) {
                 return null;
             }
             int side = Math.min(best.getWidth(), best.getHeight());
@@ -869,15 +882,18 @@ public final class CvImport {
         }
     }
 
-    private static void collectImages(PDResources resources, List<BufferedImage> out, int depth) {
+    private static void collectImages(PDResources resources, List<PDImageXObject> out, int depth) {
         if (resources == null || depth > 3) {
             return;
         }
         for (COSName name : resources.getXObjectNames()) {
+            if (out.size() >= MAX_PDF_IMAGES) {
+                return;
+            }
             try {
                 PDXObject object = resources.getXObject(name);
                 if (object instanceof PDImageXObject image) {
-                    out.add(image.getImage());
+                    out.add(image);
                 } else if (object instanceof PDFormXObject form) {
                     collectImages(form.getResources(), out, depth + 1);
                 }
