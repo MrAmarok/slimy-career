@@ -1,7 +1,6 @@
 package app.candidatures.cv.pdf;
 
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,7 +14,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import javax.imageio.ImageIO;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -614,7 +612,7 @@ public final class CvPdf {
         }
         try {
             byte[] bytes = Base64.getMimeDecoder().decode(m.group(2));
-            BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+            BufferedImage image = SafeImages.read(bytes);   // null si l'image est trop grande (bombe de décompression)
             if (image == null || image.getWidth() < 1 || image.getHeight() < 1) {
                 return null;
             }
