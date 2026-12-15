@@ -44,12 +44,14 @@ public class JobController {
     private final JobRepository jobs;
     private final JobService service;
     private final SettingsService settings;
+    private final BoardColumns columns;
     private final Json json;
 
-    JobController(JobRepository jobs, JobService service, SettingsService settings, Json json) {
+    JobController(JobRepository jobs, JobService service, SettingsService settings, BoardColumns columns, Json json) {
         this.jobs = jobs;
         this.service = service;
         this.settings = settings;
+        this.columns = columns;
         this.json = json;
     }
 
@@ -79,15 +81,8 @@ public class JobController {
                 countries.add(country);
             }
         }
-        List<Map<String, String>> statuses = new ArrayList<>();
-        JobService.STATUSES.forEach(e -> {
-            Map<String, String> s = new LinkedHashMap<>();
-            s.put("key", e.getKey());
-            s.put("label", e.getValue());
-            statuses.add(s);
-        });
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("statuses", statuses);
+        out.put("statuses", columns.list(user.id()));
         out.put("tags", tags);
         out.put("skills", skills);
         out.put("sources", sources);
@@ -113,8 +108,8 @@ public class JobController {
         if (title.isEmpty()) {
             throw ApiException.badRequest("Le titre du poste est obligatoire.");
         }
-        Object status = data.get("status") == null || "".equals(data.get("status")) ? "interesse" : data.get("status");
-        if (!JobService.isStatus(status)) {
+        Object status = data.get("status") == null || "".equals(data.get("status")) ? BoardColumns.INBOX : data.get("status");
+        if (!columns.exists(user.id(), status)) {
             throw ApiException.badRequest("Statut inconnu.");
         }
         for (String key : List.of("title", "company", "location", "contract")) {
@@ -157,7 +152,7 @@ public class JobController {
     Map<String, Object> update(@AuthenticationPrincipal AppUser user, @PathVariable long id, @RequestBody Map<String, Object> data) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (data.containsKey("status")) {
-            if (!JobService.isStatus(data.get("status"))) {
+            if (!columns.exists(user.id(), data.get("status"))) {
                 throw ApiException.badRequest("Statut inconnu.");
             }
             fields.put("status", data.get("status"));
@@ -190,7 +185,7 @@ public class JobController {
     @PostMapping("/jobs/bulk-status")
     Map<String, Object> bulkStatus(@AuthenticationPrincipal AppUser user, @RequestBody Map<String, Object> data) {
         List<Long> ids = ids(data);
-        if (!JobService.isStatus(data.get("status"))) {
+        if (!columns.exists(user.id(), data.get("status"))) {
             throw ApiException.badRequest("Statut inconnu.");
         }
         return Map.of("updated", jobs.bulkStatus(user.id(), ids, (String) data.get("status")));

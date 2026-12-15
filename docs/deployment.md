@@ -116,13 +116,13 @@ still checks the domain on its public ports 80 or 443, so the router or firewall
 ## 6. After the first start
 
 1. Log in with the administrator account.
-2. **Mon compte > Double authentification** (My account > Two-factor authentication): enable it by scanning the QR
+2. **Paramètres > Sécurité > Double authentification** (Settings > Security > Two-factor authentication): enable it by scanning the QR
    code with Google Authenticator or an equivalent app.
-3. **Mon compte > Comptes** (Accounts): create the other users' accounts. There is no open sign-up. Each person
+3. **Paramètres > Utilisateurs** (Settings > Users): create the other users' accounts. There is no open sign-up. Each person
    then changes their password and enables their own two-factor authentication.
 4. To bring over the data from the old version (Flask + SQLite):
    `python3 tools/export_legacy.py jobs.db config.toml > sauvegarde-ancienne-version.json`, then
-   **Mon compte > Importer une sauvegarde** (Import a backup).
+   **Paramètres > Mes données > Importer une sauvegarde** (Settings > My data > Import a backup).
 
 ## 7. Update
 
@@ -152,7 +152,7 @@ gunzip -c backup-2026-11-24.sql.gz | docker compose exec -T db psql -U candidatu
 docker compose up -d
 ```
 
-Each user can also download their own data from **Mon compte > Télécharger une sauvegarde** (a JSON file that can
+Each user can also download their own data from **Paramètres > Mes données > Télécharger une sauvegarde** (a JSON file that can
 be imported back; API keys are not included).
 
 ## 9. Useful commands

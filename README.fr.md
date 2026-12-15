@@ -40,7 +40,8 @@ CV et ses réglages.
    trouvées arrivent dans la colonne « À trier », avec leur description, l'entreprise, le lieu et les compétences
    demandées. Relancer une recherche n'efface rien : seules les nouvelles offres s'ajoutent.
 3. **Tu tries.** Tu fais glisser chaque offre d'une colonne à l'autre : À trier, Intéressé, Postulé, En attente,
-   Entretien, Refusé, Pas intéressé. Des filtres (ville, entreprise, compétences, mots-clés…) aident à s'y
+   Entretien, Refusé, Pas intéressé. Les colonnes sont à toi : ajoute-les, renomme-les, change leur couleur,
+   réordonne-les ou supprime-les (seule « À trier » reste). Des filtres (ville, entreprise, compétences, mots-clés…) aident à s'y
    retrouver, et tu peux ajouter des notes sur chaque offre.
 4. **Tu prépares ton CV.** L'éditeur montre le résultat en direct. Tu peux importer un CV existant, choisir un
    style, corriger les fautes, le traduire en anglais, et l'adapter à une offre du tableau : l'application indique
@@ -75,7 +76,7 @@ Chaque compte est protégé par un mot de passe et, si tu l'actives, par une dou
 Deux fonctions facultatives envoient du texte à un service extérieur, uniquement quand tu les utilises :
 le **correcteur** (LanguageTool) et la **traduction** du CV (DeepL, avec ta propre clé).
 
-Tu peux télécharger une sauvegarde complète de ton compte à tout moment, dans « Mon compte ».
+Tu peux télécharger une sauvegarde complète de ton compte à tout moment, dans « Paramètres › Mes données ».
 
 ## Installer et aller plus loin
 

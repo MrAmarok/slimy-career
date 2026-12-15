@@ -1,9 +1,9 @@
-import { Component, DestroyRef, ElementRef, computed, inject, signal, viewChild, viewChildren } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild, viewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api } from '../core/api';
 import { ChipEditor } from './chip-editor';
 import { KanbanStore } from './kanban-store';
-import { ConfigResponse, ScrapePlan, SearchConfig, collator, countBy, plural, siteName } from './models';
+import { ConfigResponse, ScrapePlan, SearchConfig, SearchParams, collator, countBy, plural, siteName } from './models';
 import { CHECKS_CSS, DRAWER_CSS, PILL_CSS, TAG_CSS } from './shared-styles';
 
 const CONTRACTS = ['stage', 'alternance', 'CDD', 'CDI', 'freelance', ''];
@@ -91,6 +91,31 @@ function suggestions(values: string[], chosen: string[], limit = Infinity): Sugg
             }
           </div>
         </div>
+        <div class="sd-section">
+          <h4><span class="num">5</span>Réglages</h4>
+          <div class="options-summary">
+            <span class="opt-chip" title="Les offres plus anciennes sont ignorées">moins de {{ maxAge() || '?' }} jours</span>
+            <span class="opt-chip" title="Autour de chaque ville (LinkedIn et Indeed)">{{ radius() || '?' }} km autour</span>
+            <span class="opt-chip" title="Par recherche, par site et par lieu">{{ limit() || '?' }} offres par recherche</span>
+            <span class="opt-chip" [class.warn-chip]="exclude().length" [title]="exclude().join(', ')">
+              {{ exclude().length ? exclude().length + ' mot' + plural(exclude().length) + ' exclu' + plural(exclude().length) : 'aucun mot exclu' }}
+            </span>
+            <button type="button" class="link" (click)="optionsOpen.set(!optionsOpen())">{{ optionsOpen() ? 'Masquer' : 'Modifier' }}</button>
+          </div>
+          @if (optionsOpen()) {
+            <div class="options">
+              <label>Âge maximum des offres (jours)<input type="number" min="1" max="365" [(ngModel)]="maxAge" /></label>
+              <label>Rayon autour d'une ville (km)<input type="number" min="1" max="200" [(ngModel)]="radius" /></label>
+              <label>Offres demandées par recherche<input type="number" min="1" max="200" [(ngModel)]="limit" /></label>
+            </div>
+            <div class="exclude">
+              <div class="lbl">Mots à exclure</div>
+              <p class="help">Une offre dont le titre contient l'un de ces mots n'est pas ajoutée au tableau : « senior », « commercial », « 5 ans d'expérience »…</p>
+              <app-chip-editor placeholder="ex : senior  (Entrée pour ajouter)" [(values)]="exclude" />
+              <label class="check"><input type="checkbox" [checked]="excludeDesc()" (change)="excludeDesc.set($any($event.target).checked)" /> Chercher aussi dans la description</label>
+            </div>
+          }
+        </div>
         <div class="plan">
           <div class="plan-title">Ce qui va être lancé</div>
           @if (plan(); as p) {
@@ -144,6 +169,17 @@ function suggestions(values: string[], chosen: string[], limit = Infinity): Sugg
     .plan-label { margin-top: 10px; font-size: 12px; color: var(--muted); }
     .plan .queries { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-height: 120px; overflow-y: auto; }
     .plan .warn { color: var(--warn); margin-top: 6px; font-size: 12px; }
+    .options-summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .opt-chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); color: var(--text-2); }
+    .opt-chip.warn-chip { background: var(--warn-soft); border-color: var(--warn-line); }
+    .link { background: none; border: none; padding: 2px 4px; color: var(--secondary); font-weight: 500; font-size: 13px; }
+    .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+    .options label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
+    .exclude { margin-top: 12px; }
+    .exclude .lbl { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+    .exclude .check { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 8px; }
+    .exclude .check input { accent-color: var(--accent); }
+    @media (max-width: 560px) { .options { grid-template-columns: 1fr; } }
     .remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
     .remember input { accent-color: var(--accent); }
     `,
@@ -166,6 +202,14 @@ export class SearchDrawer {
   protected readonly availableSites = signal<string[]>([]);
   protected readonly sites = signal<ReadonlySet<string>>(new Set());
   protected readonly remember = signal(true);
+
+  /* réglages de la recherche (modifiables au lancement) */
+  protected readonly maxAge = signal<number | null>(30);
+  protected readonly radius = signal<number | null>(30);
+  protected readonly limit = signal<number | null>(25);
+  protected readonly exclude = signal<string[]>([]);
+  protected readonly excludeDesc = signal(false);
+  protected readonly optionsOpen = signal(false);
 
   protected readonly plan = signal<ScrapePlan | null>(null);
   protected readonly planText = signal('');
@@ -208,9 +252,19 @@ export class SearchDrawer {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.planTimer));
+    // « Relancer » depuis l'historique : le panneau s'ouvre avec les choix de cette recherche
+    effect(() => {
+      const preset = this.store.searchPreset();
+      if (!preset) return;
+      untracked(() => {
+        this.store.searchPreset.set(null);
+        this.open(preset);
+      });
+    });
   }
 
-  async open() {
+  /** Ouvre le panneau avec la recherche habituelle, ou avec une recherche de l'historique. */
+  async open(preset?: SearchParams) {
     this.store.closeDetail();
     let res: ConfigResponse;
     try {
@@ -230,6 +284,26 @@ export class SearchDrawer {
     this.contract.set(c.contract);
     this.availableSites.set(res.available_sites);
     this.sites.set(new Set(c.sites));
+    this.maxAge.set(c.max_age_days);
+    this.radius.set(c.radius_km);
+    this.limit.set(c.results_per_search);
+    this.exclude.set(c.exclude ?? []);
+    this.excludeDesc.set(!!c.exclude_in_description);
+    this.optionsOpen.set(false);
+    this.remember.set(!preset); // relancer une ancienne recherche ne change pas la recherche habituelle
+    if (preset) {
+      this.contract.set(preset.contract ?? '');
+      this.keywords.set(suggestions([...(preset.search_tags ?? []), ...(preset.search_skills ?? [])], []).map((s) => s.value));
+      this.searches.set(preset.searches ?? []);
+      this.exactOpen.set((preset.searches ?? []).length > 0);
+      this.locations.set(preset.locations ?? []);
+      this.sites.set(new Set((preset.sites ?? []).filter((s) => res.available_sites.includes(s))));
+      this.maxAge.set(preset.max_age_days ?? c.max_age_days);
+      this.radius.set(preset.radius_km ?? c.radius_km);
+      this.limit.set(preset.results_per_search ?? c.results_per_search);
+      this.exclude.set(preset.exclude ?? []);
+      this.excludeDesc.set(!!preset.exclude_in_description);
+    }
     await this.updatePlan();
     this.body().nativeElement.scrollTop = 0;
     this.store.searchOpen.set(true);
@@ -279,6 +353,11 @@ export class SearchDrawer {
       locations: this.locations(),
       contract: this.contract(),
       sites: this.availableSites().filter((s) => this.sites().has(s)),
+      max_age_days: Number(this.maxAge()) || 30,
+      radius_km: Number(this.radius()) || 30,
+      results_per_search: Number(this.limit()) || 25,
+      exclude: this.exclude(),
+      exclude_in_description: this.excludeDesc(),
     };
   }
 

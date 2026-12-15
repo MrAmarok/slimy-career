@@ -12,6 +12,8 @@
   "contract": "stage",
   "search_tags": [],
   "search_skills": [],
+  "exclude": [],
+  "exclude_in_description": false,
   "sites": [
     "linkedin",
     "hellowork",

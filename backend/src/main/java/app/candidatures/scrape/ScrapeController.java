@@ -1,10 +1,14 @@
 package app.candidatures.scrape;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,9 +22,29 @@ import app.candidatures.common.Values;
 public class ScrapeController {
 
     private final ScrapeService scrape;
+    private final SearchHistory history;
 
-    ScrapeController(ScrapeService scrape) {
+    ScrapeController(ScrapeService scrape, SearchHistory history) {
         this.scrape = scrape;
+        this.history = history;
+    }
+
+    /** Recherches passées, les plus récentes d'abord. */
+    @GetMapping("/history")
+    List<Map<String, Object>> history(@AuthenticationPrincipal AppUser user) {
+        return history.list(user.id());
+    }
+
+    @DeleteMapping("/history/{id}")
+    ResponseEntity<Void> deleteHistory(@AuthenticationPrincipal AppUser user, @PathVariable long id) {
+        history.delete(user.id(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/history")
+    ResponseEntity<Void> clearHistory(@AuthenticationPrincipal AppUser user) {
+        history.clear(user.id());
+        return ResponseEntity.noContent().build();
     }
 
     /** Aperçu : requêtes qui seront lancées et nombre total de recherches. */

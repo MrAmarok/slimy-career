@@ -42,7 +42,8 @@ board, résumés and settings.
    offers found land in the "À trier" (To sort) column, with their description, company, location and required
    skills. Running a search again erases nothing: only new offers are added.
 3. **You sort.** Drag each offer from one column to the next: To sort, Interested, Applied, Waiting, Interview,
-   Rejected, Not interested. Filters (city, company, skills, keywords…) help you find your way, and you can add
+   Rejected, Not interested. The columns are yours: add, rename, recolour, reorder or delete them (only "To sort"
+   stays). Filters (city, company, skills, keywords…) help you find your way, and you can add
    notes to each offer.
 4. **You prepare your résumé.** The editor shows the result live. You can import an existing résumé, pick a style,
    fix spelling mistakes, translate it into English, and tailor it to an offer from the board: the app points out
@@ -77,7 +78,7 @@ Each account is protected by a password and, if you enable it, by two-factor aut
 Two optional features send text to an external service, only when you use them: the **spell checker**
 (LanguageTool) and the résumé **translation** (DeepL, with your own key).
 
-You can download a full backup of your account at any time, from "Mon compte" (My account).
+You can download a full backup of your account at any time, from "Paramètres › Mes données" (Settings › My data).
 
 ## Install and go further
 

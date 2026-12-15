@@ -8,7 +8,10 @@ export class Theme {
   readonly name = signal<ThemeName>(document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light');
 
   toggle() {
-    const next: ThemeName = this.name() === 'dark' ? 'light' : 'dark';
+    this.set(this.name() === 'dark' ? 'light' : 'dark');
+  }
+
+  set(next: ThemeName) {
     this.name.set(next);
     document.documentElement.dataset['theme'] = next;
     try {
