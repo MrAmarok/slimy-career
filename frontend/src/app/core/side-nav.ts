@@ -5,7 +5,7 @@ import { filter, map, startWith } from 'rxjs';
 import { Auth } from './auth';
 import { Theme } from './theme';
 
-type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | 'compte' | '';
+type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | '';
 
 /** Barre de navigation latérale, commune à toutes les pages (masquée tant que personne n'est connecté). */
 @Component({
@@ -28,12 +28,12 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | 'compte' | '';
           <svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h6M9 17h6" /></svg>
           <span>CV</span>
         </a>
-        <a routerLink="/" fragment="parametres" [class.active]="page() === 'parametres'" title="Paramètres de recherche">
+      </nav>
+      <div class="foot">
+        <a routerLink="/" fragment="parametres" [class.active]="page() === 'parametres'" title="Paramètres">
           <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
           <span>Paramètres</span>
         </a>
-      </nav>
-      <div class="foot">
         <button type="button" (click)="theme.toggle()" [title]="theme.name() === 'dark' ? 'Passer au thème clair' : 'Passer au thème sombre'">
           @if (theme.name() === 'dark') {
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
@@ -43,10 +43,10 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | 'compte' | '';
             <span>Thème sombre</span>
           }
         </button>
-        <a routerLink="/compte" [class.active]="page() === 'compte'" title="Mon compte">
+        <div class="user" [title]="'Connecté en tant que ' + u.username">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
           <span class="name">{{ u.username }}</span>
-        </a>
+        </div>
         <button type="button" (click)="auth.logout()" title="Déconnexion">
           <svg viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" /></svg>
           <span>Déconnexion</span>
@@ -70,6 +70,7 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | 'compte' | '';
     a.active:hover { background: var(--accent-soft); color: var(--accent-text); }
     svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .name { overflow: hidden; text-overflow: ellipsis; }
+    .user { display: flex; align-items: center; gap: 10px; padding: 8px 10px; color: var(--muted); font-weight: 500; white-space: nowrap; min-width: 0; cursor: default; }
 
     /* écran étroit : la barre passe en haut, icônes seules */
     @media (max-width: 860px) {
@@ -79,7 +80,7 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | 'compte' | '';
       .brand b, span { display: none; }
       nav, .foot { flex-direction: row; }
       .foot { margin: 0 0 0 auto; padding: 0; border-top: none; }
-      a:not(.brand), button { width: auto; padding: 8px; }
+      a:not(.brand), button, .user { width: auto; padding: 8px; }
     }
   `,
 })
@@ -101,7 +102,6 @@ export class SideNav {
     const tree = this.router.parseUrl(this.url());
     const path = tree.root.children['primary']?.segments[0]?.path ?? '';
     if (path === 'cv') return 'cv';
-    if (path === 'compte') return 'compte';
     if (path) return '';
     return tree.fragment === 'entreprises' || tree.fragment === 'parametres' ? tree.fragment : 'kanban';
   });

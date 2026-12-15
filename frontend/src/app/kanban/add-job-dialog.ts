@@ -2,10 +2,10 @@ import { Component, ElementRef, inject, signal, viewChild } from '@angular/core'
 import { FormsModule } from '@angular/forms';
 import { Api } from '../core/api';
 import { KanbanStore } from './kanban-store';
-import { Job } from './models';
+import { INBOX, Job } from './models';
 import { FORM_GRID_CSS } from './shared-styles';
 
-const emptyForm = () => ({ title: '', company: '', location: '', contract: '', link: '', description: '', notes: '', status: 'interesse' });
+const emptyForm = (status: string) => ({ title: '', company: '', location: '', contract: '', link: '', description: '', notes: '', status });
 
 /** Fenêtre « Ajouter une offre » : offre trouvée ailleurs, candidature spontanée… */
 @Component({
@@ -61,7 +61,7 @@ export class AddJobDialog {
   protected store = inject(KanbanStore);
   private api = inject(Api);
 
-  protected readonly form = signal(emptyForm());
+  protected readonly form = signal(emptyForm(INBOX));
   protected readonly error = signal('');
   protected readonly busy = signal(false);
 
@@ -69,7 +69,9 @@ export class AddJobDialog {
   private title = viewChild.required<ElementRef<HTMLInputElement>>('title');
 
   open() {
-    this.form.set(emptyForm());
+    // « Intéressé » par défaut s'il existe encore, sinon « À trier »
+    const keys = this.store.statuses().map((s) => s.key);
+    this.form.set(emptyForm(keys.includes('interesse') ? 'interesse' : INBOX));
     this.error.set('');
     this.dialog().nativeElement.showModal();
     this.title().nativeElement.focus();

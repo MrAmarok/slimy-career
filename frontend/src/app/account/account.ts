@@ -1,6 +1,5 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { Api } from '../core/api';
 import { Auth, User } from '../core/auth';
 
@@ -15,9 +14,13 @@ interface Notice {
   templateUrl: './account.html',
   styleUrl: './account.css',
 })
+/** Réglages du compte, affichés dans la page « Paramètres », une partie à la fois. */
 export class Account implements OnInit {
   private api = inject(Api);
   protected auth = inject(Auth);
+
+  /** partie affichée : sécurité (mot de passe, double authentification), données, ou comptes (administrateur) */
+  readonly section = input<string>('compte');
 
   // mot de passe
   current = '';

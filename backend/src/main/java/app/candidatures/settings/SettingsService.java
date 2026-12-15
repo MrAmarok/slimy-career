@@ -34,7 +34,8 @@ public class SettingsService {
     private static final List<String> SECRET_KEYS = List.of("serpapi_key", "deepl_key");
     private static final String ENCRYPTED = "enc:";
     private static final List<String> INT_KEYS = List.of("results_per_search", "max_age_days", "radius_km", "parallel_searches", "per_site");
-    private static final List<String> LIST_KEYS = List.of("searches", "locations", "sites", "skills", "search_tags", "search_skills");
+    private static final List<String> LIST_KEYS = List.of("searches", "locations", "sites", "skills", "search_tags", "search_skills", "exclude");
+    private static final List<String> BOOL_KEYS = List.of("exclude_in_description");
 
     private final JdbcClient db;
     private final Json json;
@@ -113,6 +114,11 @@ public class SettingsService {
         for (String key : LIST_KEYS) {
             if (data.containsKey(key)) {
                 cfg.put(key, checkedList(Values.cleanList(data.get(key)), key));
+            }
+        }
+        for (String key : BOOL_KEYS) {
+            if (data.containsKey(key)) {
+                cfg.put(key, Values.truthy(data.get(key)));
             }
         }
         if (data.containsKey("sites") && !SITES.containsAll(strings(cfg, "sites"))) {

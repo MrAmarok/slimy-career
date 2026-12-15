@@ -95,12 +95,55 @@
         <section class="column">
           <div class="column-head">
             <span class="dot" [style.background]="col.color"></span>
-            <span>{{ col.label }}</span>
-            @if (col.cards.length) {
-              <button class="select-all" (click)="toggleColumn(col)">{{ allPicked(col) ? 'Désélectionner' : 'Tout sélectionner' }}</button>
+            @if (renaming() === col.key) {
+              <input
+                #rename
+                class="col-input"
+                maxlength="40"
+                [value]="col.label"
+                [attr.aria-label]="'Nom de la colonne ' + col.label"
+                (keydown.enter)="commitRename(col, rename)"
+                (keydown.escape)="renaming.set(null)"
+                (blur)="commitRename(col, rename)"
+                appAutofocus
+              />
+            } @else {
+              <span class="col-label" title="Double-clic pour renommer" (dblclick)="startRename(col.key)">{{ col.label }}</span>
             }
             <span class="n">{{ col.cards.length }}</span>
+            <button class="col-menu-btn" title="Options de la colonne" [class.open]="menuFor() === col.key" (click)="toggleMenu($event, col.key)">⋯</button>
+            @if (menuFor() === col.key) {
+              <div class="col-menu" (click)="$event.stopPropagation()">
+                <button (click)="startRename(col.key)">Renommer</button>
+                @if (col.cards.length) {
+                  <button (click)="menuFor.set(null); toggleColumn(col)">{{ allPicked(col) ? 'Désélectionner les offres' : 'Sélectionner toutes les offres' }}</button>
+                }
+                <div class="swatches">
+                  @for (c of columnColors; track c) {
+                    <button class="swatch" [class.on]="c === col.color" [style.background]="c" [title]="c" (click)="setColor(col, c)"></button>
+                  }
+                  <label class="swatch custom" title="Autre couleur"
+                    >+<input type="color" [value]="col.color" (change)="setColor(col, $any($event.target).value)"
+                  /></label>
+                </div>
+                <button [disabled]="$first" (click)="moveColumn(col, -1)">← Déplacer à gauche</button>
+                <button [disabled]="$last" (click)="moveColumn(col, 1)">Déplacer à droite →</button>
+                <button
+                  class="danger"
+                  [disabled]="col.key === inbox"
+                  [title]="col.key === inbox ? 'Les nouvelles offres arrivent ici : cette colonne ne peut pas être supprimée' : ''"
+                  (click)="deleteColumn(col)"
+                >
+                  Supprimer la colonne
+                </button>
+              </div>
+            }
           </div>
+          @if (picked().size && col.cards.length) {
+            <div class="column-sub">
+              <button class="select-all" (click)="toggleColumn(col)">{{ allPicked(col) ? 'Désélectionner' : 'Tout sélectionner' }}</button>
+            </div>
+          }
           <div class="cards" cdkDropList cdkDropListSortingDisabled [cdkDropListData]="col.key" (cdkDropListDropped)="onDrop($event)">
             @for (c of col.cards; track c.job.id) {
               <div
@@ -135,6 +178,23 @@
           </div>
         </section>
       }
+      <section class="column add-column">
+        @if (adding()) {
+          <input
+            #addInput
+            class="col-input"
+            maxlength="40"
+            placeholder="Nom de la colonne"
+            aria-label="Nom de la nouvelle colonne"
+            (keydown.enter)="commitAdd(addInput)"
+            (keydown.escape)="adding.set(false)"
+            (blur)="commitAdd(addInput)"
+            appAutofocus
+          />
+        } @else {
+          <button class="btn-ghost" (click)="adding.set(true)">+ Ajouter une colonne</button>
+        }
+      </section>
     </main>
 
     @if (view() === 'entreprises') {
@@ -157,7 +217,7 @@
     <span class="lbl">Déplacer vers</span>
     <span style="display:flex; flex-wrap:wrap; gap:2px">
       @for (s of store.statuses(); track s.key) {
-        <button (click)="bulkStatus(s.key)"><span class="dot" [style.background]="color(s.key)"></span>{{ s.label }}</button>
+        <button (click)="bulkStatus(s.key)"><span class="dot" [style.background]="s.color"></span>{{ s.label }}</button>
       }
     </span>
     <span class="sep"></span>

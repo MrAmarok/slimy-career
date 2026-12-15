@@ -22,8 +22,8 @@ import app.candidatures.common.ApiException;
 import app.candidatures.common.Json;
 import app.candidatures.common.Values;
 import app.candidatures.cv.CvRepository;
+import app.candidatures.jobs.BoardColumns;
 import app.candidatures.jobs.JobRepository;
-import app.candidatures.jobs.JobService;
 import app.candidatures.settings.SettingsService;
 
 /**
@@ -37,12 +37,14 @@ public class AccountController {
     private final JobRepository jobs;
     private final CvRepository cvs;
     private final SettingsService settings;
+    private final BoardColumns columns;
     private final Json json;
 
-    AccountController(JobRepository jobs, CvRepository cvs, SettingsService settings, Json json) {
+    AccountController(JobRepository jobs, CvRepository cvs, SettingsService settings, BoardColumns columns, Json json) {
         this.jobs = jobs;
         this.cvs = cvs;
         this.settings = settings;
+        this.columns = columns;
         this.json = json;
     }
 
@@ -55,6 +57,7 @@ public class AccountController {
         out.put("format", "candidatures-export");
         out.put("version", 1);
         out.put("config", config);
+        out.put("columns", columns.list(user.id()));
         out.put("jobs", jobs.findAll(user.id()));
         out.put("cvs", cvs.findAll(user.id()));
         String filename = "candidatures-" + user.username().replaceAll("[^A-Za-z0-9_-]+", "_") + "-" + LocalDate.now() + ".json";
@@ -80,7 +83,15 @@ public class AccountController {
             config.remove("deepl_key");
             settings.save(user.id(), config);
         }
-        Map<Long, Long> jobIds = new HashMap<>(); 
+        // colonnes de la sauvegarde absentes du compte : ajoutées à la fin, pour que les offres retrouvent leur colonne
+        List<Object> importedColumns = Values.list(data.get("columns"));
+        for (Object o : importedColumns == null ? List.of() : importedColumns) {
+            Map<String, Object> col = Values.map(o);
+            if (col != null) {
+                columns.restore(user.id(), col.get("key"), col.get("label"), col.get("color"));
+            }
+        }
+        Map<Long, Long> jobIds = new HashMap<>();
         int addedJobs = 0;
         int skippedJobs = 0;
         List<Object> importedJobs = Values.list(data.get("jobs"));
@@ -99,7 +110,7 @@ public class AccountController {
             for (String key : List.of("skills", "tags", "categories", "zones")) {
                 clean.put(key, job.get(key));
             }
-            clean.put("status", JobService.isStatus(job.get("status")) ? job.get("status") : "a_trier");
+            clean.put("status", columns.exists(user.id(), job.get("status")) ? job.get("status") : BoardColumns.INBOX);
             clean.put("notes", Values.str(job.get("notes")));
             Optional<Long> id = jobs.restore(user.id(), clean, v -> json.write(Values.strings(v)));
             Long oldId = Values.asLong(job.get("id"));

@@ -27,7 +27,8 @@ header { display: flex; align-items: center; gap: 16px; padding: 0 20px; height:
 /* ---------- tableau kanban ---------- */
 #board { flex: 1; display: flex; gap: 14px; padding: 14px 20px 20px; overflow-x: auto; align-items: flex-start; }
 .column { background: var(--soft); border-radius: 12px; width: 280px; min-width: 280px; max-height: 100%; display: flex; flex-direction: column; }
-.column-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; font-weight: 600; font-size: 13px; }
+.column-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px 8px; font-weight: 600; font-size: 13px; line-height: 1.35; }
+.column-head .dot { margin-top: 5px; }
 .column-head .n { color: var(--muted); font-weight: 500; margin-left: auto; background: var(--surface); border-radius: 999px; padding: 0 8px; font-size: 12px; }
 .cards { padding: 4px 10px 10px; overflow-y: auto; min-height: 80px; flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .no-results { margin: 14px 20px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; gap: 12px; background: var(--warn-soft); border-color: var(--warn-line); }
@@ -43,9 +44,9 @@ header { display: flex; align-items: center; gap: 16px; padding: 0 20px; height:
 .card.picked { background: var(--accent-soft); border-color: var(--accent); }
 .card.picked .pick { opacity: 1; background: var(--accent); border-color: var(--accent); }
 .card.group-drag { opacity: .35; }
-.column-head .select-all { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--accent); background: none; border: none; padding: 0 4px; opacity: 0; }
-.column:hover .select-all, :host(.picking) .select-all { opacity: 1; }
-.column-head .select-all + .n { margin-left: 0; }
+.column-sub { padding: 0 14px 6px; margin-top: -4px; }
+.select-all { font-size: 12px; font-weight: 500; color: var(--accent); background: none; border: none; padding: 0; }
+.select-all:hover { text-decoration: underline; background: none; }
 .bulkbar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; background: var(--tip); color: #fff; border-radius: 12px; padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 10px; box-shadow: var(--shadow-lg); z-index: 30; flex-wrap: wrap; max-width: calc(100vw - 24px); }
 .bulkbar .sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.2); }
 .bulkbar .lbl { color: #9ca3af; font-size: 12px; }
@@ -95,3 +96,26 @@ header { display: flex; align-items: center; gap: 16px; padding: 0 20px; height:
   .pills { flex-basis: 100%; }
   #board { padding-left: 12px; padding-right: 12px; }
 }
+
+/* ---------- gestion des colonnes ---------- */
+.column-head { position: relative; }
+/* le nom prend toute la place disponible et passe à la ligne plutôt que d'être coupé */
+.col-label { flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: text; }
+.col-input { flex: 1; min-width: 0; padding: 3px 7px; font: inherit; font-weight: 600; }
+.col-menu-btn { background: none; border: none; padding: 0 5px; font-size: 16px; line-height: 1; color: var(--muted); border-radius: 6px; opacity: 0; }
+.column:hover .col-menu-btn, .col-menu-btn.open, .col-menu-btn:focus-visible { opacity: 1; }
+.col-menu-btn:hover, .col-menu-btn.open { background: var(--surface); color: var(--text); }
+.col-menu { position: absolute; top: calc(100% - 2px); right: 8px; z-index: 15; width: 220px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 6px; display: flex; flex-direction: column; gap: 2px; font-weight: 400; }
+.col-menu > button { text-align: left; background: none; border: none; padding: 7px 10px; font-size: 13px; border-radius: 6px; color: var(--text); }
+.col-menu > button:hover:not(:disabled) { background: var(--soft); }
+.col-menu > button:disabled { color: var(--faint); cursor: default; }
+.col-menu > button.danger:not(:disabled) { color: var(--danger); }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); cursor: pointer; }
+.swatch.on { border-color: var(--text); }
+.swatch.custom { display: grid; place-items: center; font-size: 13px; color: var(--muted); background: var(--soft); position: relative; overflow: hidden; }
+.swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.add-column { background: none; border: 1px dashed var(--line-strong); padding: 8px; min-height: 0; }
+.add-column > button { width: 100%; text-align: left; color: var(--muted); }
+@media (hover: none) { .col-menu-btn { opacity: 1; } }
+.column-head .n, .col-menu-btn { flex-shrink: 0; white-space: nowrap; }

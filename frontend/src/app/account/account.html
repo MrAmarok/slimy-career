@@ -1,8 +1,7 @@
-<main>
-  <div class="inner">
-    <div>
-      <h2>Mon compte</h2>
-      <div class="muted">Connecté en tant que <b>{{ auth.user()?.username }}</b>{{ auth.user()?.admin ? ' (administrateur)' : '' }}.</div>
+@if (section() === 'compte') {
+    <div class="whoami">
+      <span class="avatar">{{ (auth.user()?.username ?? '?')[0].toUpperCase() }}</span>
+      <div>Connecté en tant que <b>{{ auth.user()?.username }}</b>{{ auth.user()?.admin ? ' (administrateur)' : '' }}</div>
     </div>
 
     <section class="section">
@@ -56,9 +55,11 @@
       }
       @if (totpNotice(); as n) { <div class="notice" [class.err]="!n.ok" role="status">{{ n.text }}</div> }
     </section>
+}
 
+@if (section() === 'donnees') {
     <section class="section">
-      <h3>Mes données</h3>
+      <h3>Sauvegarde</h3>
       <p>La sauvegarde est un fichier contenant tes offres (avec statuts et notes), tes CV et tes paramètres de recherche.
         L'import ajoute son contenu à ton compte : les offres déjà présentes ne sont pas modifiées.</p>
       <div class="actions">
@@ -68,8 +69,9 @@
       </div>
       @if (dataNotice(); as n) { <div class="notice" [class.err]="!n.ok" role="status">{{ n.text }}</div> }
     </section>
+}
 
-    @if (auth.user()?.admin) {
+    @if (section() === 'utilisateurs' && auth.user()?.admin) {
       <section class="section">
         <h3>Comptes</h3>
         <p>Chaque compte a son propre tableau, ses CV et ses paramètres. Il n'y a pas d'inscription libre : c'est ici que les comptes sont créés.</p>
@@ -102,5 +104,3 @@
         @if (usersNotice(); as n) { <div class="notice" [class.err]="!n.ok" role="status">{{ n.text }}</div> }
       </section>
     }
-  </div>
-</main>

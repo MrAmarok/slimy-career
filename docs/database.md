@@ -1,9 +1,9 @@
 # Database map
 
 PostgreSQL 17 database. The schema is created by Flyway from `backend/src/main/resources/db/migration/`
-(`V1__init.sql`, `V2__securite_comptes.sql`).
+(`V1__init.sql`, `V2__securite_comptes.sql`, `V3__historique_recherches.sql`, `V4__colonnes.sql`).
 
-Everything is tied to a user: deleting an account deletes its offers, résumés and settings.
+Everything is tied to a user: deleting an account deletes its offers, résumés, board columns, search history and settings.
 
 ## Schema
 
@@ -12,6 +12,8 @@ erDiagram
     users ||--o| settings : "has settings"
     users ||--o{ jobs : "owns"
     users ||--o{ cvs : "owns"
+    users ||--o{ search_runs : "search history"
+    users ||--o{ board_columns : "board columns"
     jobs  |o--o{ cvs : "résumé tailored to the offer"
 
     users {
@@ -52,6 +54,28 @@ erDiagram
         timestamp updated_at
     }
 
+    board_columns {
+        bigint user_id PK, FK
+        text status PK "value stored in jobs.status"
+        text label
+        text color "#rrggbb"
+        integer position
+    }
+
+    search_runs {
+        bigint id PK
+        bigint user_id FK
+        timestamp started_at
+        timestamp finished_at
+        text status
+        text params "JSON"
+        integer steps
+        integer found
+        integer added
+        integer excluded
+        integer errors
+    }
+
     cvs {
         bigint id PK
         bigint user_id FK
@@ -70,6 +94,8 @@ erDiagram
 | `settings.user_id` | `users.id` | 0 or 1 row per user | settings are deleted with the account |
 | `jobs.user_id` | `users.id` | many offers per user | offers are deleted with the account |
 | `cvs.user_id` | `users.id` | many résumés per user | résumés are deleted with the account |
+| `search_runs.user_id` | `users.id` | many searches per user | the history is deleted with the account |
+| `board_columns.user_id` | `users.id` | many columns per user | columns are deleted with the account |
 | `cvs.job_id` | `jobs.id` | a résumé can be linked to an offer | the résumé is kept, the link is cleared |
 
 ## Tables
@@ -112,11 +138,28 @@ Content of `data`:
 | `contract` | text | contract type put in front of each keyword |
 | `search_tags` | list | search keywords, each searched separately |
 | `search_skills` | list | former separate list of skills to search; now merged into `search_tags` by the interface |
+| `exclude` | list | words that discard an offer found by a search (whole words, case and accents ignored) |
+| `exclude_in_description` | boolean | also look for `exclude` words in the description, not only in the title |
 | `sites` | list | enabled sites (`linkedin`, `hellowork`, `indeed`, `google`) |
 | `skills` | list | skills to detect in the offers |
 | `categories` | object | category name → keywords |
 | `serpapi_key` | text | the user's own SerpAPI key (optional); encrypted (`enc:…`), never sent back to the browser |
 | `deepl_key` | text | the user's DeepL key; encrypted (`enc:…`), never sent back to the browser |
+
+### `board_columns`: columns of a user's board
+
+| Column | Type | Constraint | Role |
+|---|---|---|---|
+| `user_id` | `bigint` | primary key with `status`, references `users.id` | owner |
+| `status` | `text` | primary key with `user_id` | column key, the value stored in `jobs.status` |
+| `label` | `text` | required | name shown on the board, unique per user (case-insensitive, checked by the app) |
+| `color` | `text` | required | colour of the column (`#rrggbb`) |
+| `position` | `integer` | required | display order, from left to right |
+
+Each user can add, rename, recolour, reorder and delete columns. The `a_trier` column always exists and cannot be
+deleted: offers found by a search arrive there, and the offers of a deleted column are moved there (or deleted, on
+request). An account without columns (created after `V4`) receives the default ones on first read. Columns created
+by the user get a generated key (`c_…`).
 
 ### `jobs`: offers
 
@@ -137,17 +180,37 @@ Content of `data`:
 | `categories` | `text` | default `[]` | JSON: automatic categories |
 | `zones` | `text` | default `[]` | JSON: search locations that found the offer |
 | `date_posted` | `text` | | publication date given by the site |
-| `status` | `text` | default `a_trier` | board column |
+| `status` | `text` | default `a_trier` | board column: a `board_columns.status` of the same user |
 | `notes` | `text` | default empty | the user's notes |
 | `created_at` | `timestamp` | default: now | date added |
 | `updated_at` | `timestamp` | default: now | last change |
 
-Values of `status`: `a_trier` (to sort), `interesse` (interested), `postule` (applied), `en_attente` (waiting),
+Default columns: `a_trier` (to sort), `interesse` (interested), `postule` (applied), `en_attente` (waiting),
 `entretien` (interview), `refuse` (rejected), `pas_interesse` (not interested).
 
 The `(user_id, link)` uniqueness constraint is used for deduplication: an offer found again by a new search keeps
 its status and notes, only its tags and zones are completed. Two users can have the same offer, each with their own
 status.
+
+### `search_runs`: search history
+
+One row per search started from "Chercher des offres". The 100 most recent are kept for each user.
+
+| Column | Type | Constraint | Role |
+|---|---|---|---|
+| `id` | `bigint` | primary key, auto-generated | search identifier |
+| `user_id` | `bigint` | required, references `users.id` | owner |
+| `started_at` | `timestamp` | default: now | start |
+| `finished_at` | `timestamp` | | end, empty while running |
+| `status` | `text` | default `running` | `running`, `done`, `stopped` (by the user) or `interrupted` (server restarted during the search) |
+| `params` | `text` | required | JSON: contract, keywords (`search_tags`), exact searches, locations, sites, `max_age_days`, `radius_km`, `results_per_search`, `exclude`, `exclude_in_description`, and the `queries` sent to the sites. Enough to run the same search again |
+| `steps` | `integer` | required | number of searches (query × location × site) |
+| `found` | `integer` | default `0` | offers returned by the sites |
+| `added` | `integer` | default `0` | new offers added to the board |
+| `excluded` | `integer` | default `0` | offers discarded by the excluded words |
+| `errors` | `integer` | default `0` | searches that failed |
+
+The counters are updated during the search.
 
 ### `cvs`: résumés
 
@@ -188,6 +251,7 @@ Content of `data`:
 | unique constraint | `jobs` | `(user_id, link)` | deduplication of offers |
 | `jobs_user_status_idx` | `jobs` | `(user_id, status)` | loading a user's board |
 | `cvs_user_idx` | `cvs` | `user_id` | list of a user's résumés |
+| `search_runs_user_idx` | `search_runs` | `(user_id, started_at DESC)` | a user's search history |
 
 ## Design choices
 

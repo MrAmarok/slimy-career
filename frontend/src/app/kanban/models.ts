@@ -1,9 +1,17 @@
 /** Types renvoyés par l'API et petites fonctions partagées par les composants du tableau. */
 
+/** Colonne du tableau (propre à chaque utilisateur). */
 export interface Status {
   key: string;
   label: string;
+  color: string;
 }
+
+/** Colonne qui reçoit les nouvelles offres : ne peut pas être supprimée. */
+export const INBOX = 'a_trier';
+
+/** Couleurs proposées pour les colonnes. */
+export const COLUMN_COLORS = ['#9ca3af', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#ef4444', '#f59e0b', '#10b981', '#14b8a6', '#d1d5db'];
 
 export interface Job {
   id: number;
@@ -49,6 +57,9 @@ export interface SearchConfig {
   max_age_days: number;
   parallel_searches: number;
   per_site: number;
+  /** mots qui écartent une offre (dans son titre, et dans sa description si exclude_in_description) */
+  exclude: string[];
+  exclude_in_description: boolean;
   /** une clé SerpAPI est enregistrée pour ce compte (la clé elle-même ne sort jamais du serveur) */
   serpapi_key_set: boolean;
   /** Google Jobs utilisable : clé du compte ou clé commune du serveur */
@@ -59,6 +70,35 @@ export interface SearchConfig {
 export interface ConfigResponse {
   config: SearchConfig;
   available_sites: string[];
+}
+
+/** Ce qui définit une recherche : ce qu'on envoie pour la lancer, et ce que garde l'historique. */
+export interface SearchParams {
+  contract: string;
+  search_tags: string[];
+  search_skills?: string[];
+  searches: string[];
+  locations: string[];
+  sites: string[];
+  max_age_days: number;
+  radius_km: number;
+  results_per_search: number;
+  exclude: string[];
+  exclude_in_description: boolean;
+}
+
+export interface HistoryEntry {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  /** running, done, stopped, interrupted */
+  status: string;
+  params: SearchParams & { queries?: string[] };
+  steps: number;
+  found: number;
+  added: number;
+  excluded: number;
+  errors: number;
 }
 
 export interface ScrapeStep {
@@ -84,17 +124,6 @@ export interface ScrapePlan {
   locations: number;
   sites: number;
 }
-
-const STATUS_COLORS: Record<string, string> = {
-  a_trier: '#9ca3af',
-  interesse: '#3b82f6',
-  postule: '#8b5cf6',
-  en_attente: '#f59e0b',
-  entretien: '#10b981',
-  refuse: '#ef4444',
-  pas_interesse: '#d1d5db',
-};
-export const statusColor = (key: string): string => STATUS_COLORS[key] || '#9ca3af';
 
 const SITE_NAMES: Record<string, string> = { linkedin: 'LinkedIn', hellowork: 'HelloWork', indeed: 'Indeed', google: 'Google' };
 export const siteName = (site: string): string => SITE_NAMES[site] || site;

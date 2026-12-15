@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ChipEditor } from './chip-editor';
 import { KanbanStore } from './kanban-store';
-import { Job, sourceOf, statusColor } from './models';
+import { Job, sourceOf } from './models';
 import { DOT_CSS, DRAWER_CSS } from './shared-styles';
 
 /** Panneau de détail d'une offre : statut, notes (enregistrées pendant la frappe), tags, compétences, description. */
@@ -34,7 +34,7 @@ import { DOT_CSS, DRAWER_CSS } from './shared-styles';
             <div class="status-picker">
               @for (s of store.statuses(); track s.key) {
                 <button [class.on]="j.status === s.key" (click)="store.setStatus(j.id, s.key)">
-                  <span class="dot" [style.background]="color(s.key)"></span>{{ s.label }}
+                  <span class="dot" [style.background]="s.color"></span>{{ s.label }}
                 </button>
               }
             </div>
@@ -82,7 +82,6 @@ import { DOT_CSS, DRAWER_CSS } from './shared-styles';
 })
 export class JobDrawer {
   protected store = inject(KanbanStore);
-  protected color = statusColor;
 
   /** Offre affichée : la dernière ouverte reste visible pendant que le panneau se referme. */
   protected readonly job = linkedSignal<Job | null, Job | null>({

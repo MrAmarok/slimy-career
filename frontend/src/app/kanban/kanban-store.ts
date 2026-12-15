@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Api } from '../core/api';
-import { Job, Meta, ScrapeState, Status, plural } from './models';
+import { INBOX, Job, Meta, ScrapeState, SearchParams, Status, plural } from './models';
 
 /** localStorage qui n'échoue jamais (navigation privée, stockage bloqué…). */
 export const safeStorage = {
@@ -38,6 +38,8 @@ export class KanbanStore {
     return id == null ? null : (this.jobs().find((j) => j.id === id) ?? null);
   });
   readonly searchOpen = signal(false);
+  /** recherche à rouvrir dans le panneau « Chercher des offres » (depuis l'historique) */
+  readonly searchPreset = signal<SearchParams | null>(null);
 
   readonly toastText = signal('');
   readonly toastShown = signal(false);
@@ -72,6 +74,56 @@ export class KanbanStore {
 
   statusLabel(key: string): string {
     return this.statuses().find((s) => s.key === key)?.label ?? key;
+  }
+
+  /* ---------- colonnes du tableau ---------- */
+  /** Renvoie false si l'opération a échoué (le message d'erreur est affiché). */
+  private async columnsCall(call: () => Promise<Status[]>, done?: string): Promise<boolean> {
+    try {
+      this.statuses.set(await call());
+      if (done) this.toast(done);
+      return true;
+    } catch (e: any) {
+      this.toast(e?.message || 'Échec de la modification des colonnes');
+      return false;
+    }
+  }
+
+  addColumn(label: string) {
+    return this.columnsCall(() => this.api.post<Status[]>('/api/columns', { label }), `Colonne « ${label} » ajoutée`);
+  }
+
+  updateColumn(key: string, change: { label?: string; color?: string }) {
+    return this.columnsCall(() => this.api.patch<Status[]>(`/api/columns/${encodeURIComponent(key)}`, change));
+  }
+
+  /** Décale une colonne d'un cran vers la gauche (-1) ou la droite (+1). */
+  moveColumn(key: string, dir: -1 | 1) {
+    const keys = this.statuses().map((s) => s.key);
+    const i = keys.indexOf(key), j = i + dir;
+    if (i < 0 || j < 0 || j >= keys.length) return Promise.resolve(false);
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+    const prev = this.statuses();
+    this.statuses.set(keys.map((k) => prev.find((s) => s.key === k)!)); // affichage immédiat
+    return this.columnsCall(() => this.api.put<Status[]>('/api/columns/order', { keys })).then((ok) => {
+      if (!ok) this.statuses.set(prev);
+      return ok;
+    });
+  }
+
+  /** Supprime une colonne ; ses offres vont dans « À trier ». */
+  async deleteColumn(key: string): Promise<boolean> {
+    const label = this.statusLabel(key);
+    try {
+      const r = await this.api.delete<{ jobs: number; columns: Status[] }>(`/api/columns/${encodeURIComponent(key)}?move_to=${INBOX}`);
+      this.statuses.set(r.columns);
+      this.jobs.update((list) => list.map((j) => (j.status === key ? { ...j, status: INBOX } : j)));
+      this.toast(r.jobs ? `Colonne « ${label} » supprimée · ${r.jobs} offre${plural(r.jobs)} remise${plural(r.jobs)} dans « ${this.statusLabel(INBOX)} »` : `Colonne « ${label} » supprimée`);
+      return true;
+    } catch (e: any) {
+      this.toast(e?.message || 'Échec de la suppression de la colonne');
+      return false;
+    }
   }
 
   /* ---------- chargement ---------- */

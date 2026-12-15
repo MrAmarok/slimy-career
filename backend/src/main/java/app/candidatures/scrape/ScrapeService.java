@@ -55,7 +55,10 @@ public class ScrapeService {
 
     /** Ce qui sera cherché : réglages de l'utilisateur, remplacés par les choix faits dans le panneau de recherche. */
     public record Request(List<String> searches, List<String> searchTags, List<String> searchSkills, List<String> locations,
-                          List<String> sites, String contract, List<SearchPlan.Query> queries, Map<String, Object> cfg) {}
+                          List<String> sites, String contract, List<SearchPlan.Query> queries, Options options, Map<String, Object> cfg) {}
+
+    /** Réglages de la recherche, modifiables au lancement : âge maximum, rayon, nombre d'offres, mots à exclure. */
+    public record Options(int maxAgeDays, int radiusKm, int resultsPerSearch, List<String> exclude, boolean excludeInDescription) {}
 
     /** Recherche en cours ou terminée d'un utilisateur. */
     private static final class Run {
@@ -65,8 +68,13 @@ public class ScrapeService {
         final Detectors detectors;
         final String defaultCountry;
         final Deque<String> lines = new ArrayDeque<>();
+        Exclusions exclusions;
+        long historyId;
         int done;
         int added;
+        int found;
+        int excluded;
+        int errors;
         int sources;
         volatile boolean stopped;
         volatile boolean finished;
@@ -97,14 +105,16 @@ public class ScrapeService {
     private final SettingsService settings;
     private final JobRepository jobs;
     private final GoogleJobs google;
+    private final SearchHistory history;
     private final Json json;
     private final URI scraperUrl;
 
-    public ScrapeService(SettingsService settings, JobRepository jobs, GoogleJobs google, Json json,
+    public ScrapeService(SettingsService settings, JobRepository jobs, GoogleJobs google, SearchHistory history, Json json,
                          @Value("${app.scraper.url}") String scraperUrl) {
         this.settings = settings;
         this.jobs = jobs;
         this.google = google;
+        this.history = history;
         this.json = json;
         this.scraperUrl = URI.create(scraperUrl.replaceAll("/+$", "") + "/run");
     }
@@ -127,7 +137,28 @@ public class ScrapeService {
         List<String> tags = pick(data, cfg, "search_tags");
         List<String> skills = pick(data, cfg, "search_skills");
         List<SearchPlan.Query> queries = SearchPlan.build(searches, contract, tags, skills, SettingsService.categories(cfg).keySet());
-        return new Request(searches, tags, skills, locations, sites, contract, queries, cfg);
+        Options options = new Options(number(data, cfg, "max_age_days", 30, 365), number(data, cfg, "radius_km", 30, 200),
+                number(data, cfg, "results_per_search", 25, 200), pick(data, cfg, "exclude"),
+                Values.truthy(data.containsKey("exclude_in_description") ? data.get("exclude_in_description") : cfg.get("exclude_in_description")));
+        return new Request(searches, tags, skills, locations, sites, contract, queries, options, cfg);
+    }
+
+    /** Nombre choisi dans le panneau, sinon celui des réglages, ramené entre 1 et max. */
+    private static int number(Map<String, Object> data, Map<String, Object> cfg, String key, int fallback, int max) {
+        Object value = data.get(key);
+        int n;
+        if (value == null || "".equals(value)) {
+            n = SettingsService.integer(cfg, key, fallback);
+        } else if (value instanceof Number num) {
+            n = num.intValue();
+        } else {
+            try {
+                n = Integer.parseInt(Values.trimmed(value));
+            } catch (NumberFormatException e) {
+                throw ApiException.badRequest("« " + key + " » doit être un nombre entier.");
+            }
+        }
+        return Math.min(max, Math.max(1, n));
     }
 
     private static List<String> pick(Map<String, Object> data, Map<String, Object> cfg, String key) {
@@ -164,9 +195,15 @@ public class ScrapeService {
             kept.put("locations", req.locations());
             kept.put("sites", req.sites());
             kept.put("contract", req.contract());
+            kept.put("max_age_days", req.options().maxAgeDays());
+            kept.put("radius_km", req.options().radiusKm());
+            kept.put("results_per_search", req.options().resultsPerSearch());
+            kept.put("exclude", req.options().exclude());
+            kept.put("exclude_in_description", req.options().excludeInDescription());
             cfg = settings.save(userId, kept);
         }
-        int limit = SettingsService.integer(cfg, "results_per_search", 25);
+        Options options = req.options();
+        int limit = options.resultsPerSearch();
         int perSite = SettingsService.integer(cfg, "per_site", 2);
         String country = Values.str(cfg.get("country"));
         List<String> remoteSites = req.sites().stream().filter(s -> !s.equals(GOOGLE)).toList();
@@ -174,7 +211,11 @@ public class ScrapeService {
 
         Run run = new Run(userId, jobs.count(userId), total, Detectors.of(cfg), country.isEmpty() ? null : country);
         run.sources = (remoteSites.isEmpty() ? 0 : 1) + (withGoogle ? 1 : 0);
+        run.exclusions = new Exclusions(options.exclude(), options.excludeInDescription());
+        run.historyId = history.start(userId, historyParams(req), total);
         run.add(total + " recherches (max " + perSite + " en même temps par site)");
+        run.add("Offres de moins de " + options.maxAgeDays() + " jours, " + options.radiusKm() + " km autour des villes, "
+                + limit + " offres demandées par recherche" + (options.exclude().isEmpty() ? "" : ", mots exclus : " + String.join(", ", options.exclude())));
         runs.put(userId, run);
 
         if (!remoteSites.isEmpty()) {
@@ -184,11 +225,11 @@ public class ScrapeService {
             input.put("locations", req.locations());
             input.put("sites", remoteSites);
             input.put("limit", limit);
-            input.put("max_age_days", SettingsService.integer(cfg, "max_age_days", 30));
+            input.put("max_age_days", options.maxAgeDays());
             input.put("parallel_searches", SettingsService.integer(cfg, "parallel_searches", 6));
             input.put("per_site", perSite);
             input.put("country", country);
-            input.put("radius_km", SettingsService.integer(cfg, "radius_km", 30));
+            input.put("radius_km", options.radiusKm());
             String body = json.write(input);
             Thread.ofVirtual().name("scrape-" + userId).start(() -> followRemote(run, body));
         }
@@ -208,6 +249,9 @@ public class ScrapeService {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
                 if (response.statusCode() != 200) {
                     String message = reader.readLine();
+                    synchronized (run) {
+                        run.errors++;
+                    }
                     run.add("Le service de recherche a refusé la demande (" + response.statusCode() + (message == null ? "" : " : " + message) + ").");
                     return;
                 }
@@ -222,6 +266,9 @@ public class ScrapeService {
         } catch (IOException e) {
             if (!run.stopped) {
                 log.warn("Service de recherche injoignable ou interrompu : {}", e.toString());
+                synchronized (run) {
+                    run.errors++;
+                }
                 run.add("Le service de recherche (LinkedIn, HelloWork, Indeed) est injoignable ou s'est interrompu.");
             }
         } catch (InterruptedException e) {
@@ -288,16 +335,45 @@ public class ScrapeService {
             // ligne lue par status() pour la barre de progression : index = nombre de recherches terminées
             run.add("[" + run.done + "/" + run.total + "] [" + site + "] « " + query + " » à " + location + " ...");
             if (error != null) {
+                run.errors++;
                 run.add("  erreur " + site + " : " + error);
-                return;
+            } else {
+                try {
+                    run.added += ingest(run, tag, location, found);
+                } catch (RuntimeException e) {
+                    run.errors++;
+                    log.error("Offres non enregistrées", e);
+                    run.add("  erreur à l'enregistrement des offres");
+                }
             }
-            try {
-                run.added += ingest(run, tag, location, found);
-            } catch (RuntimeException e) {
-                log.error("Offres non enregistrées", e);
-                run.add("  erreur à l'enregistrement des offres");
-            }
+            saveProgress(run);
         }
+    }
+
+    private void saveProgress(Run run) {
+        try {
+            history.progress(run.historyId, run.found, run.added, run.excluded, run.errors);
+        } catch (RuntimeException e) {
+            log.warn("Historique des recherches non mis à jour : {}", e.toString());
+        }
+    }
+
+    /** Ce qui est gardé dans l'historique : de quoi relancer la même recherche. */
+    private static Map<String, Object> historyParams(Request req) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("contract", req.contract());
+        p.put("search_tags", req.searchTags());
+        p.put("search_skills", req.searchSkills());
+        p.put("searches", req.searches());
+        p.put("locations", req.locations());
+        p.put("sites", req.sites());
+        p.put("max_age_days", req.options().maxAgeDays());
+        p.put("radius_km", req.options().radiusKm());
+        p.put("results_per_search", req.options().resultsPerSearch());
+        p.put("exclude", req.options().exclude());
+        p.put("exclude_in_description", req.options().excludeInDescription());
+        p.put("queries", req.queries().stream().map(SearchPlan.Query::query).toList());
+        return p;
     }
 
     private void sourceDone(Run run) {
@@ -305,11 +381,18 @@ public class ScrapeService {
             if (--run.sources > 0) {
                 return;
             }
+            String excluded = run.excluded == 0 ? "" : ", " + run.excluded + " écartées (mots exclus)";
             if (run.stopped) {
-                run.add("Recherche arrêtée : " + run.added + " nouvelles offres.");
+                run.add("Recherche arrêtée : " + run.added + " nouvelles offres" + excluded + ".");
             } else {
                 run.add("");
-                run.add("Terminé : " + run.added + " nouvelles offres, " + jobs.count(run.userId) + " au total.");
+                run.add("Terminé : " + run.added + " nouvelles offres" + excluded + ", " + jobs.count(run.userId) + " au total.");
+            }
+            saveProgress(run);
+            try {
+                history.finish(run.historyId, run.stopped);
+            } catch (RuntimeException e) {
+                log.warn("Historique des recherches non mis à jour : {}", e.toString());
             }
             run.finished = true;
         }
@@ -322,6 +405,7 @@ public class ScrapeService {
         }
         int count = 0;
         int added = 0;
+        int excluded = 0;
         for (Object o : found) {
             Map<String, Object> j = Values.map(o);
             if (j == null) {
@@ -335,6 +419,10 @@ public class ScrapeService {
             }
             count++;
             String description = text(j.get("description"), MAX_DESCRIPTION);
+            if (run.exclusions.excludes(title, description)) {
+                excluded++;
+                continue;
+            }
             String place = text(j.get("location"), 500);
             List<String> extra = Values.strings(j.get("extra_skills")).stream().filter(s -> s.length() <= 100).limit(100).toList();
             Job job = new Job(title, text(j.get("company"), 500), place, description, link, text(j.get("source"), 100),
@@ -345,7 +433,9 @@ public class ScrapeService {
                 added++;
             }
         }
-        run.add("  " + count + " offres, " + added + " nouvelles");
+        run.found += count;
+        run.excluded += excluded;
+        run.add("  " + count + " offres, " + added + " nouvelles" + (excluded == 0 ? "" : ", " + excluded + " écartées"));
         return added;
     }
 

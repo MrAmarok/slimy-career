@@ -1,5 +1,5 @@
 import { CdkDrag, CdkDragDrop, CdkDropList, CdkDropListGroup } from '@angular/cdk/drag-drop';
-import { Component, ElementRef, WritableSignal, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { Component, Directive, ElementRef, WritableSignal, afterNextRender, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -7,7 +7,7 @@ import { AddJobDialog } from './add-job-dialog';
 import { CompaniesTable, CompanySort } from './companies-table';
 import { JobDrawer } from './job-drawer';
 import { KanbanStore } from './kanban-store';
-import { Job, collator, companyOf, countBy, dateKey, plural, relativeDate, siteName, sourceOf, statusColor } from './models';
+import { COLUMN_COLORS, INBOX, Job, collator, companyOf, countBy, dateKey, plural, relativeDate, siteName, sourceOf } from './models';
 import { SearchDrawer } from './search-drawer';
 import { SettingsTab } from './settings-tab';
 import { FilterMenu } from './filter-menu';
@@ -76,10 +76,22 @@ function toCard(job: Job): Card {
   };
 }
 
+/** Donne le focus au champ dès qu'il apparaît (et sélectionne son texte). */
+@Directive({ selector: 'input[appAutofocus]' })
+class Autofocus {
+  constructor() {
+    const el = inject<ElementRef<HTMLInputElement>>(ElementRef).nativeElement;
+    afterNextRender(() => {
+      el.focus();
+      el.select();
+    });
+  }
+}
+
 /** Page principale : tableau des candidatures, entreprises et paramètres de recherche. */
 @Component({
   selector: 'app-kanban',
-  imports: [FormsModule, FilterMenu, CdkDropListGroup, CdkDropList, CdkDrag, JobDrawer, SearchDrawer, SettingsTab, AddJobDialog, CompaniesTable],
+  imports: [FormsModule, Autofocus, FilterMenu, CdkDropListGroup, CdkDropList, CdkDrag, JobDrawer, SearchDrawer, SettingsTab, AddJobDialog, CompaniesTable],
   providers: [KanbanStore],
   templateUrl: './kanban.html',
   styleUrl: './kanban.css',
@@ -87,6 +99,7 @@ function toCard(job: Job): Card {
   host: {
     '[class.picking]': 'picked().size > 0',
     '(document:keydown)': 'onKeydown($event)',
+    '(document:click)': 'menuFor.set(null)',
   },
 })
 export class Kanban {
@@ -94,7 +107,8 @@ export class Kanban {
   private router = inject(Router);
   private fragment = toSignal(inject(ActivatedRoute).fragment);
 
-  protected readonly color = statusColor;
+  protected readonly columnColors = COLUMN_COLORS;
+  protected readonly inbox = INBOX;
   protected readonly siteName = siteName;
   protected readonly plural = plural;
   /** sur mobile, il faut appuyer un instant sur une carte avant de la déplacer (sinon on ne peut plus faire défiler) */
@@ -183,7 +197,7 @@ export class Kanban {
     return this.store.statuses().map((s) => ({
       key: s.key,
       label: s.label,
-      color: statusColor(s.key),
+      color: s.color,
       cards: visible.filter((j) => j.status === s.key).map(toCard),
     }));
   });
@@ -435,6 +449,64 @@ export class Kanban {
     else this.store.setStatus(id, status);
   }
 
+  /* ---------- gestion des colonnes ---------- */
+  /** colonne dont le menu « ⋯ » est ouvert */
+  protected readonly menuFor = signal<string | null>(null);
+  /** colonne en cours de renommage */
+  protected readonly renaming = signal<string | null>(null);
+  /** saisie du nom d'une nouvelle colonne en cours */
+  protected readonly adding = signal(false);
+
+  protected toggleMenu(e: MouseEvent, key: string) {
+    e.stopPropagation();
+    this.menuFor.set(this.menuFor() === key ? null : key);
+  }
+
+  protected startRename(key: string) {
+    this.menuFor.set(null);
+    this.renaming.set(key);
+  }
+
+  protected async commitRename(col: Column, input: HTMLInputElement) {
+    if (this.renaming() !== col.key) return; // déjà validé (Entrée puis perte du focus)
+    this.renaming.set(null);
+    const label = input.value.trim();
+    if (label && label !== col.label) await this.store.updateColumn(col.key, { label });
+  }
+
+  protected setColor(col: Column, color: string) {
+    this.menuFor.set(null);
+    if (color !== col.color) this.store.updateColumn(col.key, { color });
+  }
+
+  protected moveColumn(col: Column, dir: -1 | 1) {
+    this.menuFor.set(null);
+    this.store.moveColumn(col.key, dir);
+  }
+
+  protected async deleteColumn(col: Column) {
+    this.menuFor.set(null);
+    const n = this.store.jobs().filter((j) => j.status === col.key).length;
+    const inbox = this.store.statusLabel(INBOX);
+    const msg = n
+      ? `Supprimer la colonne « ${col.label} » ?\n\nSes ${n} offre${plural(n)} ser${n > 1 ? 'ont' : 'a'} remise${plural(n)} dans « ${inbox} ».`
+      : `Supprimer la colonne « ${col.label} » ?`;
+    if (confirm(msg)) await this.store.deleteColumn(col.key);
+  }
+
+  private addBusy = false;
+
+  protected async commitAdd(input: HTMLInputElement) {
+    if (!this.adding() || this.addBusy) return; // Entrée puis perte du focus : un seul ajout
+    const label = input.value.trim();
+    if (!label) return this.adding.set(false);
+    this.addBusy = true;
+    const ok = await this.store.addColumn(label);
+    this.addBusy = false;
+    if (ok) this.adding.set(false);
+    else input.focus();
+  }
+
   /* ---------- recherche d'offres ---------- */
   protected openSearch() {
     this.searchDrawer().open();
@@ -447,6 +519,10 @@ export class Kanban {
   /* ---------- raccourcis clavier ---------- */
   protected onKeydown(e: KeyboardEvent) {
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName ?? '');
+    if (e.key === 'Escape' && this.menuFor()) {
+      this.menuFor.set(null);
+      return;
+    }
     if (e.key === 'Escape' && this.store.searchOpen()) {
       this.store.searchOpen.set(false);
       return;

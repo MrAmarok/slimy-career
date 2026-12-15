@@ -14,15 +14,6 @@ import app.candidatures.settings.SettingsService;
 @Service
 public class JobService {
 
-    public static final List<Map.Entry<String, String>> STATUSES = List.of(
-            Map.entry("a_trier", "À trier"), Map.entry("interesse", "Intéressé"), Map.entry("postule", "Postulé"),
-            Map.entry("en_attente", "En attente"), Map.entry("entretien", "Entretien"), Map.entry("refuse", "Refusé"),
-            Map.entry("pas_interesse", "Pas intéressé"));
-
-    public static boolean isStatus(Object key) {
-        return key instanceof String s && STATUSES.stream().anyMatch(e -> e.getKey().equals(s));
-    }
-
     /** Motifs compilés une fois pour toute une série d'offres. */
     public record Detectors(List<SkillPattern> skills, Map<String, List<SkillPattern>> categories) {
 
