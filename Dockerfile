@@ -17,7 +17,7 @@ COPY --from=frontend /app/dist/frontend/browser ./src/main/resources/static
 RUN mvn -q -B package -DskipTests
 
 # ---- 3. image finale : uniquement Java (la recherche d'offres tourne dans un conteneur à part, voir scraper/) ----
-FROM eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/*
