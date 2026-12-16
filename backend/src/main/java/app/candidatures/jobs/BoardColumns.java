@@ -28,13 +28,17 @@ public class BoardColumns {
     /** couleurs proposées aux nouvelles colonnes, à tour de rôle */
     private static final List<String> PALETTE = List.of("#3b82f6", "#8b5cf6", "#f59e0b", "#10b981", "#ef4444", "#ec4899", "#14b8a6", "#6366f1");
 
-    public record Column(String key, String label, String color) {}
+    /** Rôle d'une colonne dans le suivi des candidatures (voir V5__suivi_candidatures.sql). */
+    public static final String NORMAL = "normal", APPLIED = "applied", CLOSED = "closed";
+    private static final Set<String> KINDS = Set.of(NORMAL, APPLIED, CLOSED);
+
+    public record Column(String key, String label, String color, String kind) {}
 
     static final List<Column> DEFAULTS = List.of(
-            new Column(INBOX, "À trier", "#9ca3af"), new Column("interesse", "Intéressé", "#3b82f6"),
-            new Column("postule", "Postulé", "#8b5cf6"), new Column("en_attente", "En attente", "#f59e0b"),
-            new Column("entretien", "Entretien", "#10b981"), new Column("refuse", "Refusé", "#ef4444"),
-            new Column("pas_interesse", "Pas intéressé", "#d1d5db"));
+            new Column(INBOX, "À trier", "#9ca3af", NORMAL), new Column("interesse", "Intéressé", "#3b82f6", NORMAL),
+            new Column("postule", "Postulé", "#8b5cf6", APPLIED), new Column("en_attente", "En attente", "#f59e0b", NORMAL),
+            new Column("entretien", "Entretien", "#10b981", NORMAL), new Column("refuse", "Refusé", "#ef4444", CLOSED),
+            new Column("pas_interesse", "Pas intéressé", "#d1d5db", CLOSED));
 
     private final JdbcClient db;
 
@@ -48,7 +52,7 @@ public class BoardColumns {
         if (cols.isEmpty()) {
             for (int i = 0; i < DEFAULTS.size(); i++) {
                 Column c = DEFAULTS.get(i);
-                insert(userId, c.key(), c.label(), c.color(), i);
+                insert(userId, c.key(), c.label(), c.color(), c.kind(), i);
             }
             cols = query(userId);
         }
@@ -57,6 +61,15 @@ public class BoardColumns {
 
     public boolean exists(long userId, Object key) {
         return key instanceof String s && list(userId).stream().anyMatch(c -> c.key().equals(s));
+    }
+
+    /** Type de la colonne (normal si elle n'existe pas). */
+    public String kind(long userId, String key) {
+        return find(userId, key).map(Column::kind).orElse(NORMAL);
+    }
+
+    public String label(long userId, String key) {
+        return find(userId, key).map(Column::label).orElse(key);
     }
 
     @Transactional
@@ -68,28 +81,36 @@ public class BoardColumns {
         String name = checkLabel(userId, label, null);
         String c = color == null || "".equals(color) ? PALETTE.get(cols.size() % PALETTE.size()) : checkColor(color);
         String key = "c_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        insert(userId, key, name, c, cols.size());
-        return new Column(key, name, c);
+        insert(userId, key, name, c, NORMAL, cols.size());
+        return new Column(key, name, c, NORMAL);
     }
 
     /** Ajoute une colonne venue d'une sauvegarde si elle n'existe pas (même clé), sans contrôle de nom en double. */
     @Transactional
-    public void restore(long userId, Object key, Object label, Object color) {
+    public void restore(long userId, Object key, Object label, Object color, Object kind) {
         if (!(key instanceof String k) || k.isBlank() || k.length() > 40 || exists(userId, k)) {
             return;
         }
         String name = label instanceof String s && !s.isBlank() ? s.strip() : k;
         String c = color instanceof String s && COLOR.matcher(s).matches() ? s : PALETTE.get(0);
-        insert(userId, k, name.length() > MAX_LABEL ? name.substring(0, MAX_LABEL) : name, c, list(userId).size());
+        String t = kind instanceof String s && KINDS.contains(s) ? s : NORMAL;
+        insert(userId, k, name.length() > MAX_LABEL ? name.substring(0, MAX_LABEL) : name, c, t, list(userId).size());
     }
 
     @Transactional
-    public Column update(long userId, String key, Object label, Object color) {
+    public Column update(long userId, String key, Object label, Object color, Object kind) {
         Column col = find(userId, key).orElseThrow(ApiException::notFound);
         String name = label == null ? col.label() : checkLabel(userId, label, key);
         String c = color == null ? col.color() : checkColor(color);
-        db.sql("UPDATE board_columns SET label = ?, color = ? WHERE user_id = ? AND status = ?").params(name, c, userId, key).update();
-        return new Column(key, name, c);
+        if (kind != null && !(kind instanceof String k && KINDS.contains(k))) {
+            throw ApiException.badRequest("Type de colonne inconnu.");
+        }
+        String t = kind == null ? col.kind() : (String) kind;
+        if (INBOX.equals(key) && !NORMAL.equals(t)) {
+            throw ApiException.badRequest("La colonne des nouvelles offres reste une colonne normale.");
+        }
+        db.sql("UPDATE board_columns SET label = ?, color = ?, kind = ? WHERE user_id = ? AND status = ?").params(name, c, t, userId, key).update();
+        return new Column(key, name, c, t);
     }
 
     /**
@@ -110,6 +131,10 @@ public class BoardColumns {
             if (target.equals(key) || !exists(userId, target)) {
                 throw ApiException.badRequest("Colonne de destination inconnue.");
             }
+            // le déplacement est noté dans le journal de chaque offre
+            db.sql("INSERT INTO job_events (job_id, user_id, kind, text, from_status, to_status) "
+                    + "SELECT id, user_id, 'status', ?, status, ? FROM jobs WHERE user_id = ? AND status = ?")
+                    .params("Colonne « " + label(userId, key) + " » supprimée", target, userId, key).update();
             touched = db.sql("UPDATE jobs SET status = ?, updated_at = LOCALTIMESTAMP WHERE user_id = ? AND status = ?")
                     .params(target, userId, key).update();
         }
@@ -140,13 +165,13 @@ public class BoardColumns {
     }
 
     private List<Column> query(long userId) {
-        return db.sql("SELECT status, label, color FROM board_columns WHERE user_id = ? ORDER BY position, label")
-                .param(userId).query((rs, n) -> new Column(rs.getString("status"), rs.getString("label"), rs.getString("color"))).list();
+        return db.sql("SELECT status, label, color, kind FROM board_columns WHERE user_id = ? ORDER BY position, label")
+                .param(userId).query((rs, n) -> new Column(rs.getString("status"), rs.getString("label"), rs.getString("color"), rs.getString("kind"))).list();
     }
 
-    private void insert(long userId, String key, String label, String color, int position) {
-        db.sql("INSERT INTO board_columns (user_id, status, label, color, position) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
-                .params(userId, key, label, color, position).update();
+    private void insert(long userId, String key, String label, String color, String kind, int position) {
+        db.sql("INSERT INTO board_columns (user_id, status, label, color, kind, position) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+                .params(userId, key, label, color, kind, position).update();
     }
 
     private String checkLabel(long userId, Object label, String self) {

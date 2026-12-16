@@ -1,10 +1,14 @@
 /** Types renvoyés par l'API et petites fonctions partagées par les composants du tableau. */
 
+/** Rôle d'une colonne dans le suivi : normale, candidature envoyée (date + relance), terminée (plus de relance). */
+export type ColumnKind = 'normal' | 'applied' | 'closed';
+
 /** Colonne du tableau (propre à chaque utilisateur). */
 export interface Status {
   key: string;
   label: string;
   color: string;
+  kind: ColumnKind;
 }
 
 /** Colonne qui reçoit les nouvelles offres : ne peut pas être supprimée. */
@@ -32,6 +36,60 @@ export interface Job {
   tags: string[];
   categories: string[];
   zones: string[];
+  /* suivi de la candidature */
+  applied_at: string | null;
+  follow_up_at: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  contact_link: string | null;
+  channel: string | null;
+}
+
+/** Entrée du journal d'une offre. */
+export interface JobEvent {
+  id: number;
+  at: string;
+  /** status : changement de colonne ; note : écrite par l'utilisateur ; follow_up : relance faite */
+  kind: 'status' | 'note' | 'follow_up';
+  text: string;
+  from_status: string | null;
+  to_status: string | null;
+}
+
+/** Tâche (« à faire ») ou rendez-vous, éventuellement lié à une offre. */
+export interface Task {
+  id: number;
+  job_id: number | null;
+  kind: 'task' | 'meeting';
+  title: string;
+  due_date: string | null;
+  due_time: string | null;
+  done_at: string | null;
+  created_at: string;
+}
+
+/** CV de la liste (sans son contenu). */
+export interface CvSummary {
+  id: number;
+  name: string;
+  job_id: number | null;
+  updated_at: string | null;
+}
+
+/** Date du jour, AAAA-MM-JJ, à l'heure locale. */
+export const today = (): string => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** « 12 déc. » (avec l'année si ce n'est pas l'année en cours). */
+export function shortDate(d: string | null): string {
+  if (!d) return '';
+  const date = new Date(d.slice(0, 10) + 'T00:00:00');
+  if (Number.isNaN(date.getTime())) return '';
+  const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
+  if (date.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return date.toLocaleDateString('fr-FR', opts);
 }
 
 export interface Meta {

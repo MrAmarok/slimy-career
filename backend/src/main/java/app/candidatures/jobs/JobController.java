@@ -45,13 +45,15 @@ public class JobController {
     private final JobService service;
     private final SettingsService settings;
     private final BoardColumns columns;
+    private final JobTracking tracking;
     private final Json json;
 
-    JobController(JobRepository jobs, JobService service, SettingsService settings, BoardColumns columns, Json json) {
+    JobController(JobRepository jobs, JobService service, SettingsService settings, BoardColumns columns, JobTracking tracking, Json json) {
         this.jobs = jobs;
         this.service = service;
         this.settings = settings;
         this.columns = columns;
+        this.tracking = tracking;
         this.json = json;
     }
 
@@ -144,18 +146,39 @@ public class JobController {
                 Geo.countryOf(location, emptyToNull(Values.str(cfg.get("country")))),
                 detectors.skills(title, description, List.of()), List.of(), detectors.categories(title, description), List.of());
         jobs.upsert(user.id(), job);
-        jobs.setStatusAndNotes(user.id(), link, (String) status, Values.trimmed(data.get("notes")));
-        return ResponseEntity.status(HttpStatus.CREATED).body(jobs.findByLink(user.id(), link).orElseThrow());
+        jobs.setStatusAndNotes(user.id(), link, BoardColumns.INBOX, Values.trimmed(data.get("notes")));
+        long id = (Long) jobs.findByLink(user.id(), link).orElseThrow().get("id");
+        // ajoutée directement dans une colonne « candidature envoyée » : date de candidature et relance, sans entrée au journal
+        tracking.moveTo(user.id(), List.of(id), (String) status, false);
+        return ResponseEntity.status(HttpStatus.CREATED).body(jobs.find(user.id(), id).orElseThrow());
     }
 
     @PatchMapping("/jobs/{id}")
     Map<String, Object> update(@AuthenticationPrincipal AppUser user, @PathVariable long id, @RequestBody Map<String, Object> data) {
         Map<String, Object> fields = new LinkedHashMap<>();
-        if (data.containsKey("status")) {
-            if (!columns.exists(user.id(), data.get("status"))) {
-                throw ApiException.badRequest("Statut inconnu.");
+        if (data.containsKey("status") && !columns.exists(user.id(), data.get("status"))) {
+            throw ApiException.badRequest("Statut inconnu.");
+        }
+        for (String key : List.of("applied_at", "follow_up_at")) {
+            if (data.containsKey(key)) {
+                fields.put(key, date(data.get(key)));
             }
-            fields.put("status", data.get("status"));
+        }
+        for (String key : List.of("contact_name", "contact_email", "contact_link", "channel")) {
+            if (data.containsKey(key)) {
+                limit(data.get(key), MAX_FIELD, "Ce champ");
+                fields.put(key, emptyToNull(Values.trimmed(data.get(key))));
+            }
+        }
+        if (fields.get("contact_email") instanceof String email && !email.matches("[^\\s@]+@[^\\s@]+")) {
+            throw ApiException.badRequest("Adresse e-mail invalide.");
+        }
+        if (fields.get("contact_link") instanceof String contact) {
+            String link = HAS_SCHEME.matcher(contact).matches() ? contact : "https://" + contact;
+            if (!Job.isWebLink(link)) {
+                throw ApiException.badRequest("Le lien du contact doit être une adresse web.");
+            }
+            fields.put("contact_link", link);
         }
         if (data.containsKey("notes")) {
             limit(data.get("notes"), MAX_NOTES, "Les notes");
@@ -173,11 +196,17 @@ public class JobController {
                 fields.put(key, json.write(Skills.merge(values)));
             }
         }
-        if (fields.isEmpty()) {
+        if (fields.isEmpty() && !data.containsKey("status")) {
             throw ApiException.badRequest("Rien à modifier.");
         }
-        if (!jobs.update(user.id(), id, fields)) {
+        if (jobs.find(user.id(), id).isEmpty()) {
             throw ApiException.notFound();
+        }
+        if (!fields.isEmpty()) {
+            jobs.update(user.id(), id, fields);
+        }
+        if (data.containsKey("status")) {
+            tracking.moveTo(user.id(), List.of(id), (String) data.get("status"), true);
         }
         return jobs.find(user.id(), id).orElseThrow(ApiException::notFound);
     }
@@ -188,7 +217,36 @@ public class JobController {
         if (!columns.exists(user.id(), data.get("status"))) {
             throw ApiException.badRequest("Statut inconnu.");
         }
-        return Map.of("updated", jobs.bulkStatus(user.id(), ids, (String) data.get("status")));
+        int updated = tracking.moveTo(user.id(), ids, (String) data.get("status"), true);
+        // les offres à jour (date de candidature, relance) pour que le tableau n'ait pas à tout recharger
+        List<Map<String, Object>> changed = ids.stream().map(i -> jobs.find(user.id(), i)).flatMap(java.util.Optional::stream).toList();
+        return Map.of("updated", updated, "jobs", changed);
+    }
+
+    /* ---------- journal de l'offre ---------- */
+
+    @GetMapping("/jobs/{id}/events")
+    List<Map<String, Object>> events(@AuthenticationPrincipal AppUser user, @PathVariable long id) {
+        return tracking.events(user.id(), id);
+    }
+
+    @PostMapping("/jobs/{id}/events")
+    List<Map<String, Object>> addEvent(@AuthenticationPrincipal AppUser user, @PathVariable long id, @RequestBody Map<String, Object> data) {
+        tracking.addNote(user.id(), id, Values.str(data.get("text")), date(data.get("date")));
+        return tracking.events(user.id(), id);
+    }
+
+    @DeleteMapping("/jobs/{id}/events/{eventId}")
+    List<Map<String, Object>> deleteEvent(@AuthenticationPrincipal AppUser user, @PathVariable long id, @PathVariable long eventId) {
+        tracking.deleteEvent(user.id(), id, eventId);
+        return tracking.events(user.id(), id);
+    }
+
+    /** Relance faite aujourd'hui : notée au journal, la suivante est proposée une semaine plus tard. */
+    @PostMapping("/jobs/{id}/follow-up")
+    Map<String, Object> followUp(@AuthenticationPrincipal AppUser user, @PathVariable long id) {
+        tracking.followUpDone(user.id(), id);
+        return jobs.find(user.id(), id).orElseThrow(ApiException::notFound);
     }
 
     @PostMapping("/jobs/bulk-delete")
@@ -228,6 +286,19 @@ public class JobController {
     private static void limit(Object value, int max, String what) {
         if (Values.str(value).length() > max) {
             throw ApiException.badRequest(what + " : texte trop long (" + max + " caractères maximum).");
+        }
+    }
+
+    /** Date « AAAA-MM-JJ », ou null pour effacer. */
+    private static java.time.LocalDate date(Object value) {
+        String s = Values.trimmed(value);
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDate.parse(s);
+        } catch (java.time.format.DateTimeParseException e) {
+            throw ApiException.badRequest("Date invalide (AAAA-MM-JJ attendu).");
         }
     }
 

@@ -29,11 +29,25 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+body { height: 100dvh; }
 body { margin: 0; font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
 /* barre de navigation à gauche, page à droite ; sur écran étroit la barre passe en haut */
 app-root { flex: 1; min-height: 0; display: flex; flex-direction: row; }
 app-root > :not(app-side-nav) { min-width: 0; }
-@media (max-width: 860px) { app-root { flex-direction: column; } }
+/* éléments fixés en bas (barre d'actions, toasts) : au-dessus de la barre d'onglets sur mobile */
+:root { --bottom-gap: 20px; }
+@media (max-width: 860px) {
+  app-root { flex-direction: column; }
+  /* place réservée à la barre d'onglets du bas (voir core/side-nav.ts) */
+  :root { --tabbar-h: calc(58px + env(safe-area-inset-bottom)); --bottom-gap: calc(var(--tabbar-h) + 12px); }
+  app-root:has(> app-side-nav:not(.off)) { padding-bottom: var(--tabbar-h); }
+}
+/* écrans tactiles : cibles plus grandes, et 16px dans les champs pour que l'iPhone ne zoome pas au focus */
+@media (pointer: coarse), (max-width: 860px) {
+  /* !important : certains champs ont une taille plus petite fixée dans leur composant */
+  input, select, textarea { font-size: max(16px, 1em) !important; }
+  button, select, input:not([type=checkbox]):not([type=radio]) { min-height: 40px; }
+}
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select, textarea { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 10px; outline: none; transition: border-color .15s, box-shadow .15s; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

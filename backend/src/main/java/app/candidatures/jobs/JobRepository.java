@@ -22,7 +22,8 @@ public class JobRepository {
     private static final String TS = "YYYY-MM-DD HH24:MI:SS";
     private static final String COLUMNS = "id, title, company, location, description, skills, tags, link, source, contract, date_posted, "
             + "status, notes, to_char(created_at, '" + TS + "') AS created_at, to_char(updated_at, '" + TS + "') AS updated_at, "
-            + "country, categories, zones";
+            + "country, categories, zones, to_char(applied_at, 'YYYY-MM-DD') AS applied_at, "
+            + "to_char(follow_up_at, 'YYYY-MM-DD') AS follow_up_at, contact_name, contact_email, contact_link, channel";
 
     private final JdbcClient db;
     private final Json json;
@@ -41,7 +42,8 @@ public class JobRepository {
         }
         d.put("skills", json.strings(rs.getString("skills")));
         d.put("tags", json.strings(rs.getString("tags")));
-        for (String key : List.of("link", "source", "contract", "date_posted", "status", "notes", "created_at", "updated_at", "country")) {
+        for (String key : List.of("link", "source", "contract", "date_posted", "status", "notes", "created_at", "updated_at", "country",
+                "applied_at", "follow_up_at", "contact_name", "contact_email", "contact_link", "channel")) {
             d.put(key, rs.getString(key));
         }
         d.put("categories", json.strings(rs.getString("categories")));
@@ -121,11 +123,6 @@ public class JobRepository {
         db.sql("UPDATE jobs SET status = ?, notes = ? WHERE user_id = ? AND link = ?").params(status, notes, userId, link).update();
     }
 
-    public int bulkStatus(long userId, List<Long> ids, String status) {
-        return db.sql("UPDATE jobs SET status = :status, updated_at = LOCALTIMESTAMP WHERE user_id = :user AND id IN (:ids)")
-                .param("status", status).param("user", userId).param("ids", ids).update();
-    }
-
     public int bulkDelete(long userId, List<Long> ids) {
         return db.sql("DELETE FROM jobs WHERE user_id = :user AND id IN (:ids)").param("user", userId).param("ids", ids).update();
     }
@@ -146,13 +143,16 @@ public class JobRepository {
     public Optional<Long> restore(long userId, Map<String, Object> j, java.util.function.Function<Object, String> list) {
         return db.sql("""
                 INSERT INTO jobs (user_id, title, company, location, description, skills, tags, link, source, contract, date_posted,
-                                  country, categories, zones, status, notes, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?::timestamp, LOCALTIMESTAMP), COALESCE(?::timestamp, LOCALTIMESTAMP))
+                                  country, categories, zones, status, notes, created_at, updated_at,
+                                  applied_at, follow_up_at, contact_name, contact_email, contact_link, channel)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?::timestamp, LOCALTIMESTAMP), COALESCE(?::timestamp, LOCALTIMESTAMP),
+                        ?::date, ?::date, ?, ?, ?, ?)
                 ON CONFLICT (user_id, link) DO NOTHING RETURNING id""")
                 .params(userId, j.get("title"), j.get("company"), j.get("location"), j.get("description"), list.apply(j.get("skills")),
                         list.apply(j.get("tags")), j.get("link"), j.get("source"), j.get("contract"), j.get("date_posted"), j.get("country"),
                         list.apply(j.get("categories")), list.apply(j.get("zones")), j.get("status"), j.get("notes"),
-                        j.get("created_at"), j.get("updated_at"))
+                        j.get("created_at"), j.get("updated_at"), j.get("applied_at"), j.get("follow_up_at"), j.get("contact_name"),
+                        j.get("contact_email"), j.get("contact_link"), j.get("channel"))
                 .query(Long.class).optional();
     }
 }

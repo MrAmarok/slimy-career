@@ -35,9 +35,15 @@
   <pre #logEl>{{ log() }}</pre>
 </div>
 
-@if (view() !== 'parametres') {
+@if (view() === 'kanban' || view() === 'entreprises') {
   <div class="filter-zone">
-    <div class="filterbar">
+    <button class="filters-toggle" [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">
+      {{ filtersOpen() ? 'Masquer les filtres' : 'Filtres' }}
+      @if (activeFilters().length; as n) {
+        <span class="n">{{ n }}</span>
+      }
+    </button>
+    <div class="filterbar" [class.open]="filtersOpen()">
       <app-filter-menu label="Pays" [options]="countryOptions()" [selected]="one(country())" (picked)="setCountry($event)" />
       <app-filter-menu label="Villes" multi [options]="cityOptions()" [selected]="list(cities())" (picked)="toggle(cities, $event)" (cleared)="clear(cities)" />
       <app-filter-menu label="Entreprise" allLabel="Toutes" [options]="companyOptions()" [selected]="one(company())" (picked)="company.set($event)" />
@@ -52,6 +58,10 @@
     </div>
     <div class="filter-row">
       <div class="pills">
+        @if (dueCount(); as n) {
+          <button class="pill due" [class.on]="dueOnly()" title="Candidatures dont la relance prévue est arrivée" (click)="dueOnly.set(!dueOnly())">À relancer<span class="n">{{ n }}</span></button>
+          <span class="bar-sep"></span>
+        }
         <span class="pills-label">Catégories</span>
         <button class="pill" [class.on]="!cats().size && !noCat()" (click)="clearCats()">Toutes</button>
         @for (c of catPills(); track c.value) {
@@ -81,7 +91,7 @@
 
 <div class="layout">
   <div class="content">
-    @if (view() !== 'parametres') {
+    @if (view() === 'kanban' || view() === 'entreprises') {
       @if (noResults()) {
         <div class="no-results">
           <span>Aucune offre ne correspond à ces filtres.</span>
@@ -126,6 +136,14 @@
                     >+<input type="color" [value]="col.color" (change)="setColor(col, $any($event.target).value)"
                   /></label>
                 </div>
+                @if (col.key !== inbox) {
+                  <div class="kinds" role="radiogroup" aria-label="Rôle de la colonne dans le suivi">
+                    <span class="kinds-label">Dans le suivi</span>
+                    @for (k of columnKinds; track k.kind) {
+                      <button role="radio" [attr.aria-checked]="col.kind === k.kind" [class.on]="col.kind === k.kind" [title]="k.help" (click)="setKind(col, k.kind)">{{ k.label }}</button>
+                    }
+                  </div>
+                }
                 <button [disabled]="$first" (click)="moveColumn(col, -1)">← Déplacer à gauche</button>
                 <button [disabled]="$last" (click)="moveColumn(col, 1)">Déplacer à droite →</button>
                 <button
@@ -163,6 +181,9 @@
                 <div class="card-title">{{ c.job.title }}</div>
                 <div class="card-meta">{{ c.meta }}</div>
                 <div class="card-foot">
+                  @if (c.due) {
+                    <span class="tag due" title="Relance prévue le {{ c.job.follow_up_at }}">À relancer</span>
+                  }
                   @for (cat of c.categories; track $index) {
                     <span class="tag cat">{{ cat }}</span>
                   }
@@ -197,6 +218,9 @@
       </section>
     </main>
 
+    @if (view() === 'accueil') {
+      <app-home-tab />
+    }
     @if (view() === 'entreprises') {
       <app-companies-table [jobs]="visible()" [statuses]="store.statuses()" [(sort)]="companySort" (pick)="showCompany($event)" />
     }
@@ -240,6 +264,11 @@
 </datalist>
 <datalist id="dl-zones">
   @for (v of zoneSuggestions(); track v) {
+    <option [value]="v"></option>
+  }
+</datalist>
+<datalist id="dl-channels">
+  @for (v of channels; track v) {
     <option [value]="v"></option>
   }
 </datalist>
