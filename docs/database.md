@@ -1,7 +1,7 @@
 # Database map
 
 PostgreSQL 17 database. The schema is created by Flyway from `backend/src/main/resources/db/migration/`
-(`V1__init.sql`, `V2__securite_comptes.sql`, `V3__historique_recherches.sql`, `V4__colonnes.sql`).
+(`V1__init.sql`, `V2__securite_comptes.sql`, `V3__historique_recherches.sql`, `V4__colonnes.sql`, `V5__suivi_candidatures.sql`, `V6__taches.sql`).
 
 Everything is tied to a user: deleting an account deletes its offers, résumés, board columns, search history and settings.
 
@@ -14,6 +14,9 @@ erDiagram
     users ||--o{ cvs : "owns"
     users ||--o{ search_runs : "search history"
     users ||--o{ board_columns : "board columns"
+    jobs  ||--o{ job_events : "journal"
+    users ||--o{ tasks : "tasks and meetings"
+    jobs  |o--o{ tasks : "linked offer"
     jobs  |o--o{ cvs : "résumé tailored to the offer"
 
     users {
@@ -50,8 +53,37 @@ erDiagram
         text date_posted
         text status
         text notes
+        date applied_at
+        date follow_up_at
+        text contact_name
+        text contact_email
+        text contact_link
+        text channel
         timestamp created_at
         timestamp updated_at
+    }
+
+    tasks {
+        bigint id PK
+        bigint user_id FK
+        bigint job_id FK "optional"
+        text kind "task, meeting"
+        text title
+        date due_date
+        text due_time "HH:MM"
+        timestamp done_at
+        timestamp created_at
+    }
+
+    job_events {
+        bigint id PK
+        bigint job_id FK
+        bigint user_id FK
+        timestamp at
+        text kind "status, note, follow_up"
+        text text
+        text from_status
+        text to_status
     }
 
     board_columns {
@@ -59,6 +91,7 @@ erDiagram
         text status PK "value stored in jobs.status"
         text label
         text color "#rrggbb"
+        text kind "normal, applied, closed"
         integer position
     }
 
@@ -96,6 +129,10 @@ erDiagram
 | `cvs.user_id` | `users.id` | many résumés per user | résumés are deleted with the account |
 | `search_runs.user_id` | `users.id` | many searches per user | the history is deleted with the account |
 | `board_columns.user_id` | `users.id` | many columns per user | columns are deleted with the account |
+| `job_events.job_id` | `jobs.id` | many entries per offer | the journal is deleted with the offer |
+| `job_events.user_id` | `users.id` | many entries per user | the journal is deleted with the account |
+| `tasks.user_id` | `users.id` | many tasks per user | tasks are deleted with the account |
+| `tasks.job_id` | `jobs.id` | a task can be linked to an offer | the task is kept, the link is cleared |
 | `cvs.job_id` | `jobs.id` | a résumé can be linked to an offer | the résumé is kept, the link is cleared |
 
 ## Tables
@@ -154,12 +191,18 @@ Content of `data`:
 | `status` | `text` | primary key with `user_id` | column key, the value stored in `jobs.status` |
 | `label` | `text` | required | name shown on the board, unique per user (case-insensitive, checked by the app) |
 | `color` | `text` | required | colour of the column (`#rrggbb`) |
+| `kind` | `text` | default `normal` | role in the tracking: `normal`, `applied` (application sent), `closed` (finished) |
 | `position` | `integer` | required | display order, from left to right |
 
 Each user can add, rename, recolour, reorder and delete columns. The `a_trier` column always exists and cannot be
 deleted: offers found by a search arrive there, and the offers of a deleted column are moved there (or deleted, on
 request). An account without columns (created after `V4`) receives the default ones on first read. Columns created
 by the user get a generated key (`c_…`).
+
+`kind` drives the follow-up of applications. Moving an offer into an `applied` column fills `jobs.applied_at` (if
+empty) and plans a follow-up 7 days later (if none is planned). Moving it into a `closed` column clears the planned
+follow-up. `V5` marks `postule` as `applied`, and `refuse` and `pas_interesse` as `closed`. The `a_trier` column
+always stays `normal`.
 
 ### `jobs`: offers
 
@@ -182,6 +225,12 @@ by the user get a generated key (`c_…`).
 | `date_posted` | `text` | | publication date given by the site |
 | `status` | `text` | default `a_trier` | board column: a `board_columns.status` of the same user |
 | `notes` | `text` | default empty | the user's notes |
+| `applied_at` | `date` | | date the application was sent |
+| `follow_up_at` | `date` | | planned follow-up; past or today, the offer shows "À relancer" (unless its column is `closed`) |
+| `contact_name` | `text` | | recruiter or contact person |
+| `contact_email` | `text` | | contact's e-mail |
+| `contact_link` | `text` | | contact's profile (LinkedIn…), a web link |
+| `channel` | `text` | | how the application was sent (offer site, e-mail, referral…) |
 | `created_at` | `timestamp` | default: now | date added |
 | `updated_at` | `timestamp` | default: now | last change |
 
@@ -191,6 +240,44 @@ Default columns: `a_trier` (to sort), `interesse` (interested), `postule` (appli
 The `(user_id, link)` uniqueness constraint is used for deduplication: an offer found again by a new search keeps
 its status and notes, only its tags and zones are completed. Two users can have the same offer, each with their own
 status.
+
+### `job_events`: journal of an offer
+
+| Column | Type | Constraint | Role |
+|---|---|---|---|
+| `id` | `bigint` | primary key, auto-generated | entry identifier |
+| `job_id` | `bigint` | required, references `jobs.id` (cascade) | offer |
+| `user_id` | `bigint` | required, references `users.id` (cascade) | owner |
+| `at` | `timestamp` | default: now | date of the event |
+| `kind` | `text` | required | `status` (moved to another column), `note` (written by the user), `follow_up` (follow-up sent) |
+| `text` | `text` | default empty | note text |
+| `from_status` | `text` | | for `status`: previous column |
+| `to_status` | `text` | | for `status`: new column |
+
+Column changes are written automatically (from the offer, by drag and drop or in bulk). Notes can be dated in the
+past; only `note` and `follow_up` entries can be deleted. The journal is part of the account export; on import it is
+restored for the offers the import adds.
+
+### `tasks`: tasks and meetings (home page)
+
+| Column | Type | Constraint | Role |
+|---|---|---|---|
+| `id` | `bigint` | primary key, auto-generated | task identifier |
+| `user_id` | `bigint` | required, references `users.id` (cascade) | owner |
+| `job_id` | `bigint` | references `jobs.id` (set null) | offer the task is about, optional |
+| `kind` | `text` | default `task` | `task` (to do) or `meeting` (interview, call…) |
+| `title` | `text` | required, 300 characters at most | what to do |
+| `due_date` | `date` | | day it is due, optional |
+| `due_time` | `text` | | time (`HH:MM`), optional |
+| `done_at` | `timestamp` | | when it was ticked off; empty while it is still to do |
+| `created_at` | `timestamp` | default: now | date added |
+
+The API returns open tasks and those ticked off in the last 7 days. Tasks are part of the account export; on import,
+a task is restored if its offer was added by the import, or if it has no offer and no task with the same title and
+date already exists.
+
+`V6` also gives an application date to the offers already in an "application sent" column before `V5`
+(`applied_at` = date of their last change), so that the weekly chart of the home page includes them.
 
 ### `search_runs`: search history
 
@@ -251,6 +338,8 @@ Content of `data`:
 | unique constraint | `jobs` | `(user_id, link)` | deduplication of offers |
 | `jobs_user_status_idx` | `jobs` | `(user_id, status)` | loading a user's board |
 | `cvs_user_idx` | `cvs` | `user_id` | list of a user's résumés |
+| `tasks_user_idx` | `tasks` | `(user_id, done_at, due_date)` | a user's tasks |
+| `job_events_job_idx` | `job_events` | `(job_id, at)` | journal of an offer |
 | `search_runs_user_idx` | `search_runs` | `(user_id, started_at DESC)` | a user's search history |
 
 ## Design choices

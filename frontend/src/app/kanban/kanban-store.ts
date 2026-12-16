@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Api } from '../core/api';
-import { INBOX, Job, Meta, ScrapeState, SearchParams, Status, plural } from './models';
+import { ColumnKind, CvSummary, INBOX, Job, Meta, ScrapeState, SearchParams, Status, Task, plural, today } from './models';
 
 /** localStorage qui n'échoue jamais (navigation privée, stockage bloqué…). */
 export const safeStorage = {
@@ -28,6 +28,12 @@ export class KanbanStore {
 
   readonly statuses = signal<Status[]>([]);
   readonly jobs = signal<Job[]>([]);
+  /** CV du compte, pour afficher ceux rattachés à une offre */
+  readonly cvs = signal<CvSummary[]>([]);
+  /** tâches et rendez-vous (page d'accueil) */
+  readonly tasks = signal<Task[]>([]);
+  /** augmente à chaque changement de colonne : le journal de l'offre ouverte se recharge */
+  readonly eventsRev = signal(0);
   readonly meta = signal<Meta>({ statuses: [], tags: [], skills: [], cities: [], zones: [], categories: [] });
   /** offres apparues au dernier rechargement (mises en évidence un instant) */
   readonly freshIds = signal<ReadonlySet<number>>(new Set());
@@ -93,7 +99,7 @@ export class KanbanStore {
     return this.columnsCall(() => this.api.post<Status[]>('/api/columns', { label }), `Colonne « ${label} » ajoutée`);
   }
 
-  updateColumn(key: string, change: { label?: string; color?: string }) {
+  updateColumn(key: string, change: { label?: string; color?: string; kind?: ColumnKind }) {
     return this.columnsCall(() => this.api.patch<Status[]>(`/api/columns/${encodeURIComponent(key)}`, change));
   }
 
@@ -118,6 +124,7 @@ export class KanbanStore {
       const r = await this.api.delete<{ jobs: number; columns: Status[] }>(`/api/columns/${encodeURIComponent(key)}?move_to=${INBOX}`);
       this.statuses.set(r.columns);
       this.jobs.update((list) => list.map((j) => (j.status === key ? { ...j, status: INBOX } : j)));
+      this.eventsRev.update((n) => n + 1);
       this.toast(r.jobs ? `Colonne « ${label} » supprimée · ${r.jobs} offre${plural(r.jobs)} remise${plural(r.jobs)} dans « ${this.statusLabel(INBOX)} »` : `Colonne « ${label} » supprimée`);
       return true;
     } catch (e: any) {
@@ -135,8 +142,40 @@ export class KanbanStore {
     this.statuses.set(meta.statuses);
     this.meta.set(meta);
     this.jobs.set(jobs);
+    this.api.get<CvSummary[]>('/api/cvs').then((cvs) => this.cvs.set(cvs), () => {});
+    this.api.get<Task[]>('/api/tasks').then((tasks) => this.tasks.set(tasks), () => {});
     const id = this.currentId();
     if (id != null && !jobs.some((j) => j.id === id)) this.currentId.set(null);
+  }
+
+  /* ---------- tâches et rendez-vous ---------- */
+  async addTask(body: Partial<Task>): Promise<boolean> {
+    try {
+      const task = await this.api.post<Task>('/api/tasks', body);
+      this.tasks.update((list) => [...list, task]);
+      return true;
+    } catch (e: any) {
+      this.toast(e?.message || "Échec de l'ajout");
+      return false;
+    }
+  }
+
+  async updateTask(id: number, body: Partial<Task> & { done?: boolean }) {
+    try {
+      const task = await this.api.patch<Task>(`/api/tasks/${id}`, body);
+      this.tasks.update((list) => list.map((t) => (t.id === id ? task : t)));
+    } catch (e: any) {
+      this.toast(e?.message || 'Échec de la mise à jour');
+    }
+  }
+
+  async deleteTask(id: number) {
+    try {
+      await this.api.delete(`/api/tasks/${id}`);
+      this.tasks.update((list) => list.filter((t) => t.id !== id));
+    } catch (e: any) {
+      this.toast(e?.message || 'Échec de la suppression');
+    }
   }
 
   /* ---------- panneau de détail ---------- */
@@ -152,7 +191,30 @@ export class KanbanStore {
   /* ---------- actions sur les offres ---------- */
   async patch(id: number, body: Partial<Job>): Promise<void> {
     const updated = await this.api.patch<Job>(`/api/jobs/${id}`, body);
-    this.jobs.update((list) => list.map((j) => (j.id === id ? { ...j, ...updated } : j)));
+    this.merge([updated]);
+  }
+
+  /** Remplace les offres reçues du serveur dans la liste. */
+  private merge(updated: Job[]) {
+    const byId = new Map(updated.map((j) => [j.id, j]));
+    this.jobs.update((list) => list.map((j) => (byId.has(j.id) ? { ...j, ...byId.get(j.id) } : j)));
+  }
+
+  /** Relance prévue et arrivée à échéance, pour une candidature qui n'est pas terminée. */
+  isDue(job: Job): boolean {
+    if (!job.follow_up_at || job.follow_up_at > today()) return false;
+    return this.statuses().find((s) => s.key === job.status)?.kind !== 'closed';
+  }
+
+  /** Relance faite aujourd'hui : notée au journal, la suivante est proposée une semaine plus tard. */
+  async followUpDone(id: number) {
+    try {
+      this.merge([await this.api.post<Job>(`/api/jobs/${id}/follow-up`)]);
+      this.eventsRev.update((n) => n + 1);
+      this.toast('Relance notée · prochaine dans 7 jours');
+    } catch (e: any) {
+      this.toast(e?.message || 'Échec de la mise à jour');
+    }
   }
 
   private setLocal(statusOf: ReadonlyMap<number, string | undefined>) {
@@ -165,6 +227,7 @@ export class KanbanStore {
     this.setLocal(new Map([[id, status]]));
     try {
       await this.patch(id, { status });
+      this.eventsRev.update((n) => n + 1);
       this.toast(`Déplacée dans « ${this.statusLabel(status)} »`);
     } catch {
       this.setLocal(new Map([[id, job.status]]));
@@ -176,7 +239,9 @@ export class KanbanStore {
     const prev = new Map(ids.map((id) => [id, this.jobs().find((j) => j.id === id)?.status]));
     this.setLocal(new Map(ids.map((id) => [id, prev.get(id) != null ? status : undefined])));
     try {
-      await this.api.post('/api/jobs/bulk-status', { ids, status });
+      const r = await this.api.post<{ updated: number; jobs: Job[] }>('/api/jobs/bulk-status', { ids, status });
+      this.merge(r.jobs ?? []);
+      this.eventsRev.update((n) => n + 1);
       this.toast(`${ids.length} offre${plural(ids.length)} déplacée${plural(ids.length)} dans « ${this.statusLabel(status)} »`);
     } catch {
       this.setLocal(prev);

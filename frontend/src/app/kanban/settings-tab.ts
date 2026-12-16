@@ -304,7 +304,7 @@ interface CategoryRow {
     .preview i { flex: 1; border-radius: 4px; }
     .preview[data-theme="light"] i { background: #fff; }
     .preview[data-theme="dark"] i { background: #262a33; }
-    .savebar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--tip); color: #fff; border-radius: 12px; padding: 10px 10px 10px 18px; display: flex; align-items: center; gap: 14px; box-shadow: var(--shadow-lg); z-index: 30; }
+    .savebar { position: fixed; left: 50%; bottom: var(--bottom-gap); transform: translateX(-50%); background: var(--tip); color: #fff; border-radius: 12px; padding: 10px 10px 10px 18px; display: flex; align-items: center; gap: 14px; box-shadow: var(--shadow-lg); z-index: 30; }
     .savebar button { border-color: transparent; }
     .savebar .btn-ghost { color: #d1d5db; }
     .savebar .btn-ghost:hover { background: rgba(255,255,255,.1); color: #fff; }

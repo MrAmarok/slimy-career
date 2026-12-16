@@ -7,13 +7,14 @@ import { AddJobDialog } from './add-job-dialog';
 import { CompaniesTable, CompanySort } from './companies-table';
 import { JobDrawer } from './job-drawer';
 import { KanbanStore } from './kanban-store';
-import { COLUMN_COLORS, INBOX, Job, collator, companyOf, countBy, dateKey, plural, relativeDate, siteName, sourceOf } from './models';
+import { COLUMN_COLORS, ColumnKind, INBOX, Job, collator, companyOf, countBy, dateKey, plural, relativeDate, siteName, sourceOf } from './models';
 import { SearchDrawer } from './search-drawer';
 import { SettingsTab } from './settings-tab';
 import { FilterMenu } from './filter-menu';
+import { HomeTab } from './home-tab';
 import { DOT_CSS, PILL_CSS, TAG_CSS } from './shared-styles';
 
-type View = 'kanban' | 'entreprises' | 'parametres';
+type View = 'accueil' | 'kanban' | 'entreprises' | 'parametres';
 type SortKey = 'date' | 'country-city' | 'city' | 'company' | 'company-desc' | 'title';
 type StringSet = ReadonlySet<string>;
 
@@ -34,6 +35,8 @@ interface Option {
 
 interface Card {
   job: Job;
+  /** relance arrivée à échéance */
+  due: boolean;
   meta: string;
   categories: string[];
   skills: string[];
@@ -44,6 +47,7 @@ interface Column {
   key: string;
   label: string;
   color: string;
+  kind: ColumnKind;
   cards: Card[];
 }
 
@@ -65,10 +69,11 @@ function checklist(counts: Map<string, number>, chosen: StringSet, filter = '', 
     .map(([value, n]) => ({ value, n }));
 }
 
-function toCard(job: Job): Card {
+function toCard(job: Job, due: boolean): Card {
   const place = [job.city || job.location, job.country && job.country !== 'France' ? job.country : ''].filter(Boolean).join(', ');
   return {
     job,
+    due,
     meta: [job.company, place].filter(Boolean).join(' · '),
     categories: job.categories.slice(0, 2),
     skills: job.skills.slice(0, 3),
@@ -91,7 +96,7 @@ class Autofocus {
 /** Page principale : tableau des candidatures, entreprises et paramètres de recherche. */
 @Component({
   selector: 'app-kanban',
-  imports: [FormsModule, Autofocus, FilterMenu, CdkDropListGroup, CdkDropList, CdkDrag, JobDrawer, SearchDrawer, SettingsTab, AddJobDialog, CompaniesTable],
+  imports: [FormsModule, Autofocus, FilterMenu, CdkDropListGroup, CdkDropList, CdkDrag, JobDrawer, SearchDrawer, SettingsTab, AddJobDialog, CompaniesTable, HomeTab],
   providers: [KanbanStore],
   templateUrl: './kanban.html',
   styleUrl: './kanban.css',
@@ -108,16 +113,23 @@ export class Kanban {
   private fragment = toSignal(inject(ActivatedRoute).fragment);
 
   protected readonly columnColors = COLUMN_COLORS;
+  protected readonly columnKinds: { kind: ColumnKind; label: string; help: string }[] = [
+    { kind: 'normal', label: 'Normale', help: 'Rien de particulier' },
+    { kind: 'applied', label: 'Envoyée', help: 'Candidature envoyée : remplit la date de candidature et prévoit une relance 7 jours plus tard' },
+    { kind: 'closed', label: 'Terminée', help: 'Candidature terminée : plus de relance proposée' },
+  ];
+  /** canaux de candidature proposés dans le panneau de l'offre */
+  protected readonly channels = ["Site de l'offre", 'Site de l\'entreprise', 'E-mail', 'LinkedIn', 'Candidature spontanée', 'Cooptation', 'Salon / forum'];
   protected readonly inbox = INBOX;
   protected readonly siteName = siteName;
   protected readonly plural = plural;
   /** sur mobile, il faut appuyer un instant sur une carte avant de la déplacer (sinon on ne peut plus faire défiler) */
   protected readonly dragDelay = { touch: 150, mouse: 0 };
 
-  /* ---------- onglet affiché (fragment de l'URL : #kanban, #entreprises, #parametres) ---------- */
+  /* ---------- onglet affiché (fragment de l'URL : #kanban, #entreprises, #parametres ; sans fragment : l'accueil) ---------- */
   protected readonly view = computed<View>(() => {
     const f = this.fragment();
-    return f === 'entreprises' || f === 'parametres' ? f : 'kanban';
+    return f === 'kanban' || f === 'entreprises' || f === 'parametres' ? f : 'accueil';
   });
 
   /* ---------- filtres ---------- */
@@ -131,6 +143,11 @@ export class Kanban {
   /** n'afficher que les offres qu'aucune catégorie n'a attrapées */
   protected readonly noCat = signal(false);
   protected readonly noCatCount = computed(() => this.store.jobs().filter((j) => !j.categories.length).length);
+  /** n'afficher que les candidatures à relancer */
+  protected readonly dueOnly = signal(false);
+  /** Sur mobile, les filtres sont repliés derrière un bouton. */
+  protected readonly filtersOpen = signal(false);
+  protected readonly dueCount = computed(() => this.store.jobs().filter((j) => this.store.isDue(j)).length);
   protected readonly zones = signal<StringSet>(new Set());
   protected readonly tags = signal<StringSet>(new Set());
   protected readonly skills = signal<StringSet>(new Set());
@@ -172,6 +189,7 @@ export class Kanban {
     const words = this.q().trim().toLowerCase().split(/\s+/).filter(Boolean);
     const country = this.country(), cities = this.cities(), company = this.company(), src = this.source();
     const noCat = this.noCat();
+    const dueOnly = this.dueOnly();
     const cats = this.cats(), zones = this.zones(), tags = this.tags(), skills = [...this.skills()];
     const matches = (j: Job) => {
       if (country && j.country !== country) return false;
@@ -179,6 +197,7 @@ export class Kanban {
       if (company && companyOf(j) !== company) return false;
       if (src && !(j.source || '').startsWith(src)) return false;
       if (noCat && j.categories.length) return false;
+      if (dueOnly && !this.store.isDue(j)) return false;
       if (cats.size && !j.categories.some((c) => cats.has(c))) return false;
       if (zones.size && !j.zones.some((z) => zones.has(z))) return false;
       if (tags.size && !j.tags.some((t) => tags.has(t))) return false;
@@ -198,7 +217,8 @@ export class Kanban {
       key: s.key,
       label: s.label,
       color: s.color,
-      cards: visible.filter((j) => j.status === s.key).map(toCard),
+      kind: s.kind,
+      cards: visible.filter((j) => j.status === s.key).map((j) => toCard(j, this.store.isDue(j))),
     }));
   });
 
@@ -214,6 +234,7 @@ export class Kanban {
     const push = (label: string, value: string, clear: () => void) => items.push({ label, value, clear });
     if (this.q().trim()) push('Recherche', this.q().trim(), () => this.q.set(''));
     if (this.noCat()) push('Catégorie', 'aucune', () => this.noCat.set(false));
+    if (this.dueOnly()) push('Suivi', 'à relancer', () => this.dueOnly.set(false));
     this.cats().forEach((c) => push('Catégorie', c, () => this.toggle(this.cats, c, false)));
     if (this.country()) push('Pays', this.country(), () => this.setCountry(''));
     this.cities().forEach((c) => push('Ville', c, () => this.toggle(this.cities, c, false)));
@@ -273,6 +294,10 @@ export class Kanban {
     });
     effect(() => {
       if (this.view() === 'parametres') untracked(() => this.store.closeDetail());
+    });
+    // une recherche tapée depuis l'accueil s'affiche dans le tableau
+    effect(() => {
+      if (this.q().trim() && untracked(() => this.view()) === 'accueil') this.router.navigate([], { fragment: 'kanban' });
     });
     // le détail de la recherche reste calé sur la dernière ligne
     afterRenderEffect(() => {
@@ -342,6 +367,7 @@ export class Kanban {
     for (const text of [this.q, this.country, this.company, this.source]) text.set('');
     for (const set of [this.cats, this.cities, this.tags, this.zones, this.skills]) set.set(new Set());
     this.noCat.set(false);
+    this.dueOnly.set(false);
   }
 
   private pruneFilters() {
@@ -357,6 +383,7 @@ export class Kanban {
     keepAll(this.cats, this.catCounts());
     keepAll(this.cities, this.cityCounts());
     if (this.noCat() && !this.noCatCount()) this.noCat.set(false);
+    if (this.dueOnly() && !this.dueCount()) this.dueOnly.set(false);
     keepAll(this.zones, this.zoneCounts());
     keepAll(this.tags, this.tagCounts());
     keepAll(this.skills, this.skillCounts());
@@ -477,6 +504,10 @@ export class Kanban {
   protected setColor(col: Column, color: string) {
     this.menuFor.set(null);
     if (color !== col.color) this.store.updateColumn(col.key, { color });
+  }
+
+  protected setKind(col: Column, kind: ColumnKind) {
+    if (kind !== col.kind) this.store.updateColumn(col.key, { kind });
   }
 
   protected moveColumn(col: Column, dir: -1 | 1) {

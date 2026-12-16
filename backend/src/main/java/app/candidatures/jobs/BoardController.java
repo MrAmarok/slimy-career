@@ -44,7 +44,7 @@ public class BoardController {
 
     @PatchMapping("/{key}")
     List<Column> update(@AuthenticationPrincipal AppUser user, @PathVariable String key, @RequestBody Map<String, Object> data) {
-        columns.update(user.id(), key, data.get("label"), data.get("color"));
+        columns.update(user.id(), key, data.get("label"), data.get("color"), data.get("kind"));
         return columns.list(user.id());
     }
 

@@ -5,7 +5,7 @@ import { filter, map, startWith } from 'rxjs';
 import { Auth } from './auth';
 import { Theme } from './theme';
 
-type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | '';
+type Page = 'accueil' | 'kanban' | 'entreprises' | 'parametres' | 'cv' | '';
 
 /** Barre de navigation latérale, commune à toutes les pages (masquée tant que personne n'est connecté). */
 @Component({
@@ -14,8 +14,12 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | '';
   host: { '[class.off]': '!auth.user()' },
   template: `
     @if (auth.user(); as u) {
-      <a class="brand" routerLink="/" fragment="kanban"><img src="logo.png" alt="" width="34" height="34" /><b>Slimy Career</b></a>
+      <a class="brand" routerLink="/"><img src="logo.png" alt="" width="34" height="34" /><b>Slimy Career</b></a>
       <nav>
+        <a routerLink="/" [class.active]="page() === 'accueil'" title="Accueil">
+          <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10" /></svg>
+          <span>Accueil</span>
+        </a>
         <a routerLink="/" fragment="kanban" [class.active]="page() === 'kanban'" title="Tableau">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="9.5" y="4" width="5" height="11" rx="1.5" /><rect x="16" y="4" width="5" height="7" rx="1.5" /></svg>
           <span>Tableau</span>
@@ -73,14 +77,22 @@ type Page = 'kanban' | 'entreprises' | 'parametres' | 'cv' | '';
     .user { display: flex; align-items: center; gap: 10px; padding: 8px 10px; color: var(--muted); font-weight: 500; white-space: nowrap; min-width: 0; cursor: default; }
 
     /* écran étroit : la barre passe en haut, icônes seules */
+    /* mobile : barre du haut (logo + réglages) et onglets principaux en bas, à portée de pouce */
     @media (max-width: 860px) {
-      :host { width: auto; flex-direction: row; align-items: center; padding: 6px 8px; gap: 2px; border-right: none;
-              border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+      :host { width: auto; flex-direction: row; align-items: center; padding: 6px 8px; padding-top: max(6px, env(safe-area-inset-top));
+              gap: 2px; border-right: none; border-bottom: 1px solid var(--line); overflow: visible; }
       .brand { padding: 0 6px 0 2px; }
-      .brand b, span { display: none; }
-      nav, .foot { flex-direction: row; }
-      .foot { margin: 0 0 0 auto; padding: 0; border-top: none; }
-      a:not(.brand), button, .user { width: auto; padding: 8px; }
+      .brand b, .foot span { display: none; }
+      .foot { flex-direction: row; margin: 0 0 0 auto; padding: 0; border-top: none; }
+      .foot a:not(.brand), .foot button, .user { width: auto; padding: 0; min-width: 44px; min-height: 44px; justify-content: center; }
+      nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; flex-direction: row; gap: 0;
+            height: var(--tabbar-h); padding: 0 6px env(safe-area-inset-bottom);
+            background: var(--surface); border-top: 1px solid var(--line); }
+      nav a:not(.brand) { flex: 1; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 0; border-radius: 0;
+                          font-size: 11px; width: auto; min-width: 0; }
+      nav a.active, nav a.active:hover { background: transparent; color: var(--accent-text); }
+      nav a.active svg { stroke-width: 2.2; }
+      nav svg { width: 22px; height: 22px; }
     }
   `,
 })
@@ -103,6 +115,7 @@ export class SideNav {
     const path = tree.root.children['primary']?.segments[0]?.path ?? '';
     if (path === 'cv') return 'cv';
     if (path) return '';
-    return tree.fragment === 'entreprises' || tree.fragment === 'parametres' ? tree.fragment : 'kanban';
+    const f = tree.fragment;
+    return f === 'kanban' || f === 'entreprises' || f === 'parametres' ? f : 'accueil';
   });
 }
